@@ -1,0 +1,275 @@
+#include "Render.h"
+#include <mach/mach_time.h>
+#include <algorithm>
+#include <atomic>
+#include <cmath>
+#include <cstring>
+#include <memory>
+#include <vector>
+
+using namespace std;
+using U64 = uint64_t;
+static_assert(atomic<U64>::is_always_lock_free && atomic<double>::is_always_lock_free);
+static const double secondsPerTick = []{
+    mach_timebase_info_data_t t{};
+    mach_timebase_info(&t);
+    return double(t.numer) / t.denom / 1.e9;
+}();
+double ASClock() { return mach_absolute_time()*secondsPerTick; }
+
+struct Stereo { float l, r; };
+static U64 pack(Stereo s) { U64 n; memcpy(&n,&s,sizeof n); return n; }
+static Stereo unpack(U64 n) { Stereo s; memcpy(&s,&n,sizeof s); return s; }
+static Stereo blend(Stereo a, Stereo b, float f) {
+    return {a.l+(b.l-a.l)*f, a.r+(b.r-a.r)*f};
+}
+static float chirp(double sec) {
+    if (sec<0 || sec>=.04) return 0;
+    return float(.5*(1-cos(2*M_PI*sec/.04))*sin(2*M_PI*sec*(850+40000*sec)));
+}
+void ASChirp(float *dst, uint32_t n, double rate) {
+    for (unsigned i=0; i<n; ++i) dst[i]=chirp(i/rate);
+}
+
+struct Room {
+    atomic<float> level{0};
+    atomic<double> delay{0};
+    atomic<double> lastSignal{0};
+    float gain=0;
+    double current=0, next=0;
+    float fade=1;
+};
+struct ASBus {
+    const double rate;
+    const U64 size;
+    unique_ptr<atomic<U64>[]> ring;
+    vector<Room> rooms;
+    atomic<U64> seq{0}, written{0}, stamp{0};
+    atomic<float> level{0};
+    atomic<bool> calibration{false}, useDelay{false};
+    atomic<int> test{-1}, repeats{0};
+    atomic<double> start{0};
+    ASBus(double sr, unsigned n): rate(sr), size(U64(sr*3)), ring(new atomic<U64>[size]{}), rooms(n) {
+        for (U64 i=0; i<size; ++i) ring[i].store(0,memory_order_relaxed);
+    }
+    Stereo read(double pos, U64 end) const {
+        if (!(pos>=0 && pos+1<end && pos+size>end+2)) return {};
+        U64 i=U64(pos);
+        return blend(unpack(ring[i%size].load(memory_order_relaxed)),
+                     unpack(ring[(i+1)%size].load(memory_order_relaxed)),float(pos-i));
+    }
+};
+ASBus *ASCreate(double rate, uint32_t rooms) {
+    if (!(rate>=8000 && rate<=192000) || rooms==0) return nullptr;
+    return new ASBus(rate,rooms);
+}
+void ASDestroy(ASBus *b) { delete b; }
+// Called only with all render clients stopped. The tap keeps writing to the stereo ring.
+void ASResize(ASBus *b, unsigned rooms) { vector<Room>(rooms).swap(b->rooms); }
+double ASLastSignal(ASBus *b, unsigned i) {
+    return i < b->rooms.size() ? b->rooms[i].lastSignal.load():0;
+}
+void ASSet(ASBus *b, unsigned idx, float gain, double ms) {
+    if (idx>=b->rooms.size()) return;
+    b->rooms[idx].level.store(isfinite(gain) ? clamp(gain,0.f,1.f):0);
+    b->rooms[idx].delay.store(isfinite(ms) ? clamp(ms,0.,1000.)*.001:0);
+}
+void ASCalibrating(ASBus *b, bool enabled) { b->test=-1; b->calibration=enabled; }
+void ASPing(ASBus *b, int room, double when, int count, bool delayed) {
+    b->test=-1; b->start=when; b->repeats=count; b->useDelay=delayed; b->test=room;
+}
+float ASLevel(ASBus *b) { return b->level.load(); }
+U64 ASCaptured(ASBus *b) { return b->written.load(); }
+
+// HAL may supply one stereo buffer or two independent non-interleaved buffers.
+struct Lane {
+    float *ptr=nullptr;
+    unsigned step=0, frames=0;
+    float get(unsigned i) const { return ptr && i<frames ? ptr[i*step]:0; }
+    void put(unsigned i, float x) const { if (ptr && i<frames) ptr[i*step]=x; }
+};
+static Lane lane(const AudioBufferList *list, unsigned index) {
+    if (!list) return {};
+    for (unsigned j=0;j<list->mNumberBuffers;++j) {
+        const AudioBuffer &buf=list->mBuffers[j];
+        if (index<buf.mNumberChannels) {
+            if (!buf.mData) return {};
+            return {static_cast<float*>(buf.mData)+index,buf.mNumberChannels,
+                    buf.mDataByteSize/(4*buf.mNumberChannels)};
+        }
+        index-=buf.mNumberChannels;
+    }
+    return {};
+}
+struct Stream {
+    AudioDeviceID id=0;
+    AudioDeviceIOProcID proc=nullptr;
+    void close() {
+        if (proc) {
+            AudioDeviceStop(id,proc);
+            AudioDeviceDestroyIOProcID(id,proc);
+            proc=nullptr;
+        }
+    }
+    OSStatus open(AudioDeviceID device, AudioDeviceIOProc fn, void *ctx, bool output) {
+        id=device;
+        auto status=AudioDeviceCreateIOProcID(id,fn,ctx,&proc);
+        if (status) return status;
+        // Don't open a headset's hands-free input when only playing music.
+        AudioObjectPropertyAddress key{kAudioDevicePropertyStreams,kAudioDevicePropertyScopeInput,0};
+        UInt32 bytes=0;
+        if (output && !AudioObjectGetPropertyDataSize(id,&key,0,nullptr,&bytes) && bytes) {
+            unsigned count=bytes/sizeof(AudioStreamID);
+            size_t size=offsetof(AudioHardwareIOProcStreamUsage,mStreamIsOn)+count*sizeof(UInt32);
+            vector<U64> mem((size+7)/8);
+            auto *usage=reinterpret_cast<AudioHardwareIOProcStreamUsage*>(mem.data());
+            usage->mIOProc=reinterpret_cast<void*>(proc); usage->mNumberStreams=count;
+            key.mSelector=kAudioDevicePropertyIOProcStreamUsage;
+            status=AudioObjectSetPropertyData(id,&key,0,nullptr,UInt32(size),usage);
+            if (status) return status;
+        }
+        return AudioDeviceStart(id,proc);
+    }
+};
+struct ASRoute: Stream {
+    ASBus &bus;
+    double rate, cursor=0;
+    unsigned first;
+    vector<unsigned> widths;
+    atomic<U64> frames{0};
+    atomic<unsigned> resets{0};
+    bool locked=false;
+    ASRoute(ASBus &b,double sr,unsigned begin):bus(b),rate(sr),first(begin) {}
+    void capture(const AudioBufferList *in, U64 host) {
+        Lane l=lane(in,0),r=lane(in,1);
+        if (!l.frames) return;
+        if (!r.frames) r=l;
+        U64 end=bus.written.load(memory_order_relaxed);
+        float peak=0;
+        for (unsigned i=0;i<l.frames;++i) {
+            Stereo s{l.get(i),r.get(i)};
+            if (!isfinite(s.l) || !isfinite(s.r)) s={};
+            peak=max(peak,max(abs(s.l),abs(s.r)));
+            bus.ring[end++%bus.size].store(pack(s),memory_order_relaxed);
+        }
+        bus.seq.fetch_add(1);
+        bus.stamp=host;
+        bus.written=end;
+        bus.seq.fetch_add(1);
+        bus.level=max(peak, bus.level.load()*.90f);
+        frames.fetch_add(l.frames,memory_order_relaxed);
+    }
+    void output(AudioBufferList *out, double now) {
+        const unsigned n=lane(out,0).frames;
+        if (!n) return;
+        // A single producer publishes this frame/host-time pair. Never wait on the audio thread.
+        U64 seq=bus.seq.load(), host=bus.stamp.load(), end=bus.written.load();
+        double step=bus.rate/rate;
+        if (!(seq&1) && seq==bus.seq.load() && host) {
+            const double age=now-host*secondsPerTick;
+            const double expected=double(end)+(age-.120)*bus.rate;
+            const double error=expected-cursor;
+            if (age>.4) { locked=false; }
+            else if (!locked || abs(error)>bus.rate*.012) {
+                if (locked) ++resets;
+                cursor=expected; locked=true;
+            } else {
+                // Small continuous rate correction keeps independent device clocks together.
+                step*=1+clamp(error/bus.rate*.75,-.002,.002);
+            }
+        }
+        const bool measuring=bus.calibration.load();
+        const int ping=bus.test.load(), times=bus.repeats.load();
+        const double when=bus.start.load();
+        const bool delayed=bus.useDelay.load();
+        const float slew=1.f/float(rate*.015);
+        unsigned channel=0;
+        for (unsigned j=0; j<widths.size(); ++j) {
+            unsigned index=first+j;
+            Room &room=bus.rooms[index];
+            Lane l=lane(out,channel), r=widths[j]>1 ? lane(out,channel+1):Lane{};
+            channel+=widths[j];
+            if (!l.frames || (widths[j]>1 && !r.frames)) return;
+            const float gain=room.level.load();
+            const double delay=room.delay.load();
+            float peak=0;
+            if (!frames.load()) room.current=room.next=delay;
+            if (room.fade>=1 && delay!=room.current) { room.next=delay; room.fade=0; }
+            for (unsigned i=0;i<n;++i) {
+                room.gain+=clamp(gain-room.gain,-slew,slew);
+                Stereo s{};
+                if (locked && !measuring) {
+                    double pos=cursor+i*step;
+                    s=bus.read(pos-room.current*bus.rate,end);
+                    if (room.fade<1) s=blend(s,bus.read(pos-room.next*bus.rate,end),room.fade);
+                }
+                if (room.fade<1 && (room.fade+=slew)>=1) room.current=room.next;
+                if (int(index)==ping || ping==-2) {
+                    double t=now+i/rate-when-(delayed?delay:0);
+                    int k=int(floor(t/1.70));
+                    if (k>=0 && k<times) {
+                        float v=chirp(t-k*1.70)*.32f;
+                        s.l+=v; s.r+=v;
+                    }
+                }
+                float left=clamp(room.gain*s.l,-1.f,1.f), right=clamp(room.gain*s.r,-1.f,1.f);
+                if (widths[j]==1) {
+                    float mono=(left+right)*.5f;
+                    l.put(i,mono); peak=max(peak,abs(mono));
+                } else {
+                    l.put(i,left); r.put(i,right);
+                    peak=max(peak,max(abs(left),abs(right)));
+                }
+            }
+            if (peak>.00001f) room.lastSignal.store(now,memory_order_relaxed);
+        }
+        cursor+=n*step;
+        frames.fetch_add(n,memory_order_relaxed);
+    }
+};
+static OSStatus routeIO(AudioDeviceID,const AudioTimeStamp *now,const AudioBufferList *in,
+                        const AudioTimeStamp *,AudioBufferList *out,const AudioTimeStamp *,void *ctx) {
+    auto &route=*static_cast<ASRoute*>(ctx);
+    if (route.widths.empty()) route.capture(in,now->mHostTime);
+    else route.output(out,now->mHostTime*secondsPerTick);
+    return noErr;
+}
+ASRoute *ASInput(ASBus *b) { return new ASRoute(*b,b->rate,0); }
+ASRoute *ASOutput(ASBus *b, double rate, unsigned first, unsigned n, const unsigned *widths) {
+    if (!n || first+n>b->rooms.size() || !(rate>=8000 && rate<=192000)) return nullptr;
+    for (unsigned i=0;i<n;++i) if (widths[i]!=1 && widths[i]!=2) return nullptr;
+    auto route=new ASRoute(*b,rate,first);
+    route->widths.assign(widths,widths+n);
+    return route;
+}
+OSStatus ASStart(ASRoute *r,AudioDeviceID device) { return r->open(device,routeIO,r,!r->widths.empty()); }
+void ASClose(ASRoute *r) { if (r) { r->close(); delete r; } }
+U64 ASFrames(ASRoute *r) { return r->frames.load(); }
+unsigned ASResets(ASRoute *r) { return r->resets.load(); }
+
+struct ASMic: Stream {
+    vector<float> samples;
+    double rate, first=0;
+    unsigned count=0;
+    bool gap=false;
+    explicit ASMic(double r):samples(size_t(r*7)),rate(r) {}
+};
+static OSStatus micIO(AudioDeviceID,const AudioTimeStamp *now,const AudioBufferList *in,
+                      const AudioTimeStamp *,AudioBufferList *,const AudioTimeStamp *,void *ctx) {
+    auto &m=*static_cast<ASMic*>(ctx);
+    Lane a=lane(in,0), b=lane(in,1);
+    double t=now->mHostTime*secondsPerTick;
+    if (!m.count) m.first=t;
+    if (m.count>=m.samples.size()) return noErr;
+    if (abs(t-m.first-m.count/m.rate)>.012) m.gap=true;
+    for (unsigned i=0;i<a.frames && m.count<m.samples.size();++i)
+        m.samples[m.count++]=b.ptr ? .5f*(a.get(i)+b.get(i)):a.get(i);
+    return noErr;
+}
+ASMic *ASOpenMic(double rate) { return rate>=8000 && rate<=192000 ? new ASMic(rate):nullptr; }
+OSStatus ASStartMic(ASMic *m, AudioDeviceID device) { return m->open(device,micIO,m,false); }
+void ASStopMic(ASMic *m) { m->close(); }
+unsigned ASMicCount(ASMic *m) { return m->gap ? 0:m->count; }
+double ASMicTime(ASMic *m) { return m->first; }
+const float *ASMicSamples(ASMic *m) { return m->samples.data(); }
+void ASCloseMic(ASMic *m) { if (m) { m->close(); delete m; } }
