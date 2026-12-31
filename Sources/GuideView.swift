@@ -7,9 +7,9 @@ private struct Lesson {
     let tab: String
     static let steps = [
         Lesson(title:"প্রথমে আউটপুট বাছুন",icon:"hifispeaker.2",lines:[
-            "Outputs খুলে Default outputs থেকে যে স্পিকারগুলোতে শুনবেন সেগুলোতে টিক দিন। Bluetooth, HDMI, USB বা ৩.৫ মিমি একসঙ্গে বাছতে পারেন।",
-            "Master volume কম রাখুন। Test চাপলে শুধু ওই ডিভাইসে ছোট টোন বাজবে। এতে সিস্টেম অডিও চালু হয় না।",
-            "Standby থাকলে স্লাইডার শুধু সেভ হয়। শব্দ বদলাতে Start Sync চাপতে হবে।"
+            "Outputs → Online থেকে এক বা একাধিক স্পিকারে টিক দিন। নিচে Offline অংশে আগে দেখা ডিভাইস থাকবে। আবার সংযুক্ত হলে উপরে উঠবে।",
+            "আগের রুট থাকলে All apps বাছুন। এখন টিক দেওয়া সব ডিভাইসে একই অডিও চলবে। আলাদা রুট ফিরিয়ে আনতে App routes চাপুন।",
+            "Master volume কমিয়ে Start Sync চাপুন। Test দিয়ে একটি ডিভাইস চেনা যায়। HMH AudioSync নিজে মিক্সারের ইনপুট, স্পিকার নয়।"
         ],tab:"Outputs"),
         Lesson(title:"Start Sync ও অনুমতি",icon:"play.circle",lines:[
             "Start Sync চাপুন। macOS অনুমতি চাইলে Allow দিন। এরপর Sync active লেখা দেখুন।",
@@ -27,7 +27,7 @@ private struct Lesson {
             "এগুলো AudioSync-এর সফটওয়্যার কন্ট্রোল। Mac-এর ডিফল্ট আউটপুট, কিবোর্ড বা স্পিকারের নিজস্ব ভলিউম বদলাবে না।"
         ],tab:"Live"),
         Lesson(title:"এক অ্যাপ, আলাদা আউটপুট",icon:"square.stack.3d.up",lines:[
-            "Apps → Output → Default নিলে Outputs-এর টিক দেওয়া গ্রুপে বাজবে। আলাদা ডিভাইস বাছলে ওই অ্যাপ শুধু সেগুলোতে বাজবে।",
+            "All apps চালু থাকলে আগে App routes বাছুন। Apps → Output → Default নিলে টিক দেওয়া গ্রুপে বাজবে। আলাদা ডিভাইস বাছলে ওই অ্যাপ শুধু সেগুলোতে বাজবে।",
             "Chrome-এ শুধু HDMI আর Spotify-তে দুই M4 বাছুন। স্লাইডারের নিচে Input মিটার মিউটের আগের লেভেল দেখায়। একই ব্রাউজারের ট্যাবগুলো একসঙ্গে নিয়ন্ত্রিত হয়।",
             "সব টিক সরালে No outputs · silent। offline ডিভাইস ফিরলে নিজে থেকে যোগ হবে। Reset করলে ভলিউম ও রুট দুটোই ডিফল্টে ফেরে।"
         ],tab:"Apps"),
@@ -135,7 +135,7 @@ struct LiveView: View {
                     ForEach(e.speakers) { d in
                         let effect=v.effects.contains(d.uid) ? "FX on" : "FX off"
                         SignalMeter(name:"Output · "+app.title(d.uid)+" · "+effect,peak:v.rendered[d.uid] ?? 0)
-                        let routed=app.apps.filter { (app.mix.levels[$0.id]?.outputs ?? app.mix.defaultIDs).contains(d.uid) }
+                        let routed=app.apps.filter { (app.mix.inputMix.levels[$0.id]?.outputs ?? app.mix.defaultIDs).contains(d.uid) }
                         Text(routed.isEmpty ? "No identified app assigned" : "Assigned · "+routed.map(\.name).joined(separator:", "))
                             .foregroundStyle(.secondary)
                     }

@@ -2,7 +2,7 @@ import Foundation
 
 struct Room: Codable, Identifiable, Equatable {
     let id: String
-    let name: String
+    var name: String
     var alias: String
     var selected = false
     var volume = 1.0
@@ -70,6 +70,7 @@ struct Mix: Codable, Equatable {
         return result
     }
     var apps: [String:AppLevel]?
+    var allAppsTogether: Bool?
     var levels: [String:AppLevel] { apps ?? [:] }
     mutating func setApp(_ key: String, _ level: AppLevel) {
         var values = levels
@@ -79,8 +80,35 @@ struct Mix: Codable, Equatable {
 
     var explicitIDs: Set<String> { levels.values.reduce(into:Set<String>()) { $0.formUnion($1.outputs ?? []) } }
     var defaultIDs: Set<String> { Set(rooms.filter(\.selected).map(\.id)) }
-    var inputMix: InputMix { InputMix(defaults:defaultIDs,levels:levels) }
-    var hasRoutes: Bool { levels.values.contains { $0.outputs != nil } }
+    var inputMix: InputMix {
+        let actual=allAppsTogether == true ? levels.mapValues { saved in
+            var value=saved
+            value.outputs=nil
+            return value
+        } : levels
+        return InputMix(defaults:defaultIDs,levels:actual)
+    }
+    var hasSavedRoutes: Bool { levels.values.contains { $0.outputs != nil } }
+    var hasRoutes: Bool { allAppsTogether != true && hasSavedRoutes }
+    // Sort only the presentation. The engine keeps its stable room and channel order.
+    func roomIDs(_ devices:[Endpoint], online:Bool) -> [String] {
+        rooms.filter { room in devices.contains(where:room.matches) == online }
+            .sorted {
+                let a = $0.kind == .aggregate || $0.kind == .virtual
+                let b = $1.kind == .aggregate || $1.kind == .virtual
+                if a != b { return !a }
+                return $0.title.localizedStandardCompare($1.title) == .orderedAscending
+            }.map(\.id)
+    }
+    mutating func choose(_ id:String, selected:Bool, devices:[Endpoint]) {
+        guard let index=rooms.firstIndex(where:{$0.id==id}) else { return }
+        if selected, let target=devices.first(where:rooms[index].matches) {
+            for other in devices where other.uid != id && Endpoint.overlaps([target,other]) {
+                if let i=rooms.firstIndex(where:{ $0.matches(other) }) { rooms[i].selected=false }
+            }
+        }
+        rooms[index].selected=selected
+    }
     func appRows(_ live: [AudioApp]) -> [AudioApp] {
         live + levels.keys.sorted().compactMap { key in
             guard !live.contains(where:{ $0.id == key }) else { return nil }
@@ -92,6 +120,13 @@ struct Mix: Codable, Equatable {
             if let index = rooms.firstIndex(where: { $0.id == d.uid }) {
                 // Legacy rooms were Bluetooth-only. Don't transfer their selection across transports.
                 if rooms[index].kind == nil && d.kind == .bluetooth { rooms[index].kind = .bluetooth }
+                if rooms[index].matches(d), rooms[index].name != d.name {
+                    let prefix=rooms[index].name+" · "
+                    if rooms[index].alias.hasPrefix(prefix), Int(rooms[index].alias.dropFirst(prefix.count)) != nil {
+                        rooms[index].alias=""
+                    }
+                    rooms[index].name=d.name
+                }
                 continue
             }
             let n = rooms.filter { $0.name == d.name }.count + 1
@@ -100,7 +135,7 @@ struct Mix: Codable, Equatable {
         }
     }
     func active(_ devices: [Endpoint]) -> [Endpoint] {
-        let used=defaultIDs.union(explicitIDs)
+        let used=hasRoutes ? defaultIDs.union(explicitIDs) : defaultIDs
         return rooms.filter { used.contains($0.id) }.compactMap { room in devices.first { room.matches($0) } }
     }
     func gain(_ room: Room) -> Double {

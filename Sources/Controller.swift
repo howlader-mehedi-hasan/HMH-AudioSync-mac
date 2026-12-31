@@ -71,7 +71,7 @@ extension Engine: Playback {
     private func syncApps(force: Bool = false) {
         guard let e=engine as? Engine else { return }
         e.updateApps(mix.inputMix)
-        let plan = AppPlan(apps,levels:mix.levels,meterAll:true)
+        let plan = AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
         guard plan != preparing else { return }
         cancelApps()
         guard force || e.appPlan != plan else { return }
@@ -144,7 +144,7 @@ extension Engine: Playback {
         if signals.captured==0 { return "ক্যাপচারের প্রথম ফ্রেমের অপেক্ষা চলছে।" }
         if mix.muted || mix.master==0 { return "Master volume মিউট অথবা শূন্য।" }
         if signals.strongest < 0.00001 { return "ইনপুট নীরব। প্লেয়ার ও System Audio Permission দেখুন।" }
-        if signals.mix < 0.00001 { return "ইনপুট আছে। Apps → Output, অ্যাপের মিউট ও Default outputs দেখুন।" }
+        if signals.mix < 0.00001 { return "ইনপুট আছে। Apps → Output, অ্যাপের মিউট ও Outputs → Online দেখুন।" }
         if signals.output < 0.00001 { return "মিক্স আছে। আউটপুটের ভলিউম, মিউট ও সংযোগ দেখুন।" }
         return "আউটপুট বাফারে সিগন্যাল আছে। স্পিকারের নিজস্ব ভলিউমও দেখুন।"
     }
@@ -174,14 +174,16 @@ extension Engine: Playback {
     private var stableTicks = 0
 
     var active: [Endpoint] { mix.active(devices) }
-    private var holdOnLoss: Bool { mix.hasRoutes || wiredSelected }
-    private var wiredSelected: Bool { mix.rooms.contains { $0.selected && $0.kind == .wired } }
+    // With sync on, removing the last checkmark must not release audio to the system default.
+    private var holdOnLoss: Bool { requested }
     var microphones: [Endpoint] { devices.filter(\.mic) }
     var mic: Endpoint? {
         microphones.first { $0.uid == mix.micUID } ?? microphones.first { $0.name == "BY-V20" } ?? microphones.first
     }
     var next: Endpoint? { active.first { readings[$0.uid] == nil } }
     var connected: [Endpoint] { devices.filter(\.speaker) }
+    var informationOnly: [Endpoint] { devices.filter { $0.listed && !$0.speaker } }
+    @Published private(set) var macDefault: AudioObjectID=0
     var calibrated: Bool { mix.hasCalibration(active) }
     var status: String {
         if busy { return "Connecting…" }
@@ -239,7 +241,9 @@ extension Engine: Playback {
             let state=SystemOutput.inspect(all)
             if state != systemOutput { systemOutput=state }
         }
-        let now = all.filter { $0.speaker || $0.mic }
+        let current=outputID
+        if current != macDefault { macDefault=current }
+        let now = all.filter { $0.listed || $0.mic }
         if now != devices {
             devices = now
             mix.discover(now)
@@ -338,7 +342,7 @@ extension Engine: Playback {
         }
         busy=true
         let openPlayback = self.openPlayback
-        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.levels,meterAll:true)
+        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
         let previousTask = pending
         pending = Task {
             await previousTask?.value

@@ -28,7 +28,7 @@ private final class JackWatch {
                              "Monitor headphone output")
             watched.append((object,key))
         }
-        guard let current = HAL.device(id), current.uid == device.uid, current.kind == .wired,
+        guard let current = HAL.device(id), current.uid == device.uid, current.kind == device.kind,
               current.jack == device.jack else { throw AudioFailure("Headphone output changed. Reconnect and retry.") }
     }
     func stop() {
@@ -137,9 +137,10 @@ final class Engine {
     }
 
     func connect(_ devices: [Endpoint], separate: Bool) throws {
+        guard !Endpoint.overlaps(devices) else { throw AudioFailure("Select either an audio group or its individual devices, not both.") }
         guard !devices.isEmpty, devices.allSatisfy({ device in
             guard device.speaker, let now = HAL.device(device.object) else { return false }
-            return now.uid == device.uid && now.kind == device.kind && now.outputs == device.outputs
+            return now.uid == device.uid && now.kind == device.kind && now.outputs == device.outputs && now.members == device.members
         }) else {
             throw AudioFailure("Audio output changed. Check the connection and retry.")
         }
@@ -151,7 +152,7 @@ final class Engine {
         }
         speakers=devices
         independent=false
-        if !separate && devices.count > 1 && !devices.contains(where: { $0.kind == .wired }) {
+        if !separate && devices.count > 1 && !devices.contains(where: { $0.independentOnly }) {
             do {
                 let agg = try PrivateDevice.outputs(devices)
                 group = agg
@@ -177,7 +178,7 @@ final class Engine {
         for (index,device) in devices.enumerated() {
             let pair = device.pair
             guard ASSetPair(out,UInt32(index),pair[0],pair[1]) else { throw AudioFailure("Invalid stereo pair.") }
-            if device.kind == .wired { watches.append(try JackWatch(device,route:out)) }
+            if device.kind == .wired || device.kind == .builtIn { watches.append(try JackWatch(device,route:out)) }
         }
         try requireAudio(ASStart(out, id), "Open \(devices[0].name) for playback")
     }

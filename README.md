@@ -1,4 +1,4 @@
-# HMH AudioSync 2.3
+# HMH AudioSync 2.4
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. The optional Mac output uses an existing BlackHole 2ch device.
 
@@ -6,7 +6,7 @@ A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the targ
 
 ## Start and check playback
 
-Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.3.
+Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.4.
 
 Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
 
@@ -14,7 +14,7 @@ Standby saves settings. Start Sync opens capture. **Live** displays the input be
 
 Click the waveform to open the full dropdown mixer. Its tabs, guide, inline calibration and regular window use a single controller. Click outside to dismiss or use **… → Open Mixer Window**. Closing either view leaves audio running.
 
-The **Mac** tab manages a persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The aggregate and its backing are excluded from speaker selection. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
+The **Mac** tab manages a persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The mixer lists this aggregate as information only. BlackHole can be explicitly selected as a virtual destination. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
 
 Select physical speakers and start sync before optionally choosing HMH AudioSync under macOS Sound → Output. **Switch back to the previous physical device before stopping or quitting. Without a running mixer this virtual output can be silent.** No default-device writes occur. Use **Mac → Remove Mac Output…** after switching away and stopping use to remove only the managed aggregate. Adding and removing are explicit actions.
 
@@ -22,7 +22,9 @@ Select physical speakers and start sync before optionally choosing HMH AudioSync
 
 Connect Bluetooth speakers in macOS or plug in a display (HDMI / DisplayPort), USB audio device, or 3.5 mm headphones / line out. Pick any combination in **Outputs** and choose **Start Sync**. New devices start unchecked. Each output has its own volume, mute, test tone, name, and delay. Saved Bluetooth groups from 1.0 continue to work. Only selected outputs rejoin automatically during a session. Bluetooth pairing and the macOS default output remain under system control.
 
-Virtual devices, aggregates, microphone-only inputs and the Mac’s internal speakers are excluded. The built-in jack needs a positive headphone or line-out indication from Core Audio. Unclear or contradictory port information is treated as offline. A port change invalidates its independent output stream. If the last active wired output disappears during sync, AudioSync keeps the system tap muted while waiting for an output. Pause media before stopping sync to avoid playback on the system default. Disconnecting other kinds of outputs with no wired selection or app routes can release the tap when the group empties.
+**Online** shows non-hidden registered Core Audio outputs before saved **Offline** entries. This includes built-in speakers with a distinct logical identity from the 3.5 mm jack, AirPlay when exposed by HAL, explicitly selected virtual outputs, other output transports and public audio groups. Private mixer devices and input-only clients are omitted. Device names track HAL changes while room aliases are retained. Unavailable or unverified groups and the mixer’s own published output are informational only. When more than four outputs are online click a name or its adjustment icon for the full controls.
+
+**Select speakers** excludes virtual and aggregate destinations. Choosing a group unchecks its members and vice versa. A conflicting app-specific group and member cannot be opened together. **All apps** temporarily bypasses saved destination overrides, including empty routes, while retaining app gain and mute. **App routes** restores them. If there are no overrides all sources already follow the selected group. Selection changes can briefly interrupt playback while streams reopen. The last deselection holds capture silent until an output returns or sync stops.
 
 ## App destinations
 
@@ -60,7 +62,7 @@ make .build/probe .build/routecheck
 .build/routecheck --separate
 ```
 
-The first two commands use simulated devices and generated samples, including two hours of simulated clock drift in the long run. Running `.build/probe` alone reads the device list and checks PCM formats. With `--group` it also creates and drops a private device for multiple outputs. The routing checks use all eligible connected outputs and open silent streams for a few seconds. Run them with the mixer stopped. Add `--tones` only for a brief audible channel check.
+The first two commands use simulated devices and generated samples, including two hours of simulated clock drift in the long run. Running `.build/probe` alone reads the device list and checks PCM formats. With `--group` it also creates and drops a private device for multiple outputs. The routing checks open silent streams. Use `.build/routecheck --idle-speakers --separate` for idle non-default Bluetooth, internal and HDMI devices only. The `--idle` variant substitutes BlackHole 2ch for Bluetooth. Both idle modes suppress tones. Run them with the mixer stopped. Add `--tones` only for a brief audible channel check.
 
 For an external test of the system tap, start sync, lower speaker volume and run the following commands. Check for a waveform beside each unmuted output. Confirm sound at the physical speakers separately.
 

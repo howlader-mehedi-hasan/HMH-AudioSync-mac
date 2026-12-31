@@ -47,6 +47,7 @@ private struct RoomRow: View {
     var expanded: Bool { app.expandedRoom == room.id }
     var endpoint: Endpoint? { app.connected.first { room.matches($0) } }
     var used: Bool { app.active.contains { $0.uid == room.id } }
+    var compact: Bool { !expanded && app.connected.count>4 && endpoint != nil }
     var delay: Double { app.mix.delays(app.active)[room.id] ?? room.manual ?? 0 }
     var manual: Binding<Double> {
         Binding(get:{delay.rounded()},set:{room.manual=min(1000,max(0,$0.rounded()))})
@@ -59,10 +60,23 @@ private struct RoomRow: View {
     var body: some View {
         VStack(alignment:.leading,spacing:7) {
             HStack(spacing:9) {
-                Toggle("Include "+room.title,isOn:$room.selected)
+                Toggle("Include "+room.title,isOn:Binding(get:{ room.selected },set:{ selected in
+                    var next=app.mix
+                    next.choose(room.id,selected:selected,devices:app.connected)
+                    if selected && Endpoint.overlaps(next.active(app.connected)) {
+                        app.error="Choose All apps first. An app already uses this group or a member."
+                    } else { app.error=nil; app.mix=next }
+                }))
                     .toggleStyle(.checkbox).labelsHidden().tint(sea)
                     .disabled(app.busy || (endpoint == nil && !room.selected))
                     .accessibilityLabel("Include "+room.title)
+                if compact {
+                    Button { app.expandedRoom=room.id } label: {
+                        Text(room.title).lineLimit(1).font(.system(size:13,weight:.semibold))
+                    }.buttonStyle(.plain).help(room.title+" · "+rowLabel)
+                    if endpoint?.object == app.macDefault { Image(systemName:"desktopcomputer").foregroundStyle(sea).help("Mac default") }
+                    Text((room.kind ?? .bluetooth).rawValue).font(.caption).foregroundStyle(.secondary)
+                } else {
                 VStack(alignment:.leading,spacing:3) {
                     Text(room.title).lineLimit(1).font(.system(size:14,weight:.semibold)).help(room.title)
                     HStack(spacing:5) {
@@ -70,13 +84,20 @@ private struct RoomRow: View {
                         Text((room.kind ?? .bluetooth).rawValue)
                         Text("·").accessibilityHidden(true)
                         Text(rowLabel).monospacedDigit()
-                        if endpoint != nil,used {
+                        if let endpoint, endpoint.object == app.macDefault {
+                            Text("· Mac default").foregroundStyle(sea)
+                        } else if endpoint != nil,used {
                             Text("·").accessibilityHidden(true)
                             Text(room.manual != nil ? "Manual":(app.calibrated ? "Calibrated":"Estimated"))
                         }
                     }.font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.82)
                 }
+                }
                 Spacer(minLength:0)
+                if compact && used {
+                    SmallButton(room.muted ? "speaker.slash.fill":"speaker.wave.2.fill",room.muted ? "Unmute":"Mute") { room.muted.toggle() }
+                        .foregroundStyle(room.muted ? .orange:sea)
+                }
                 if app.sending.contains(room.id) {
                     Image(systemName:"waveform").foregroundStyle(sea)
                         .help("Audio signal sent to this output")
@@ -91,8 +112,11 @@ private struct RoomRow: View {
                     withAnimation(.easeInOut(duration:0.14)) { app.expandedRoom = expanded ? nil : room.id }
                 }
             }
-            if endpoint != nil {
+            if endpoint != nil && !compact {
                 Level(volume:$room.volume,muted:$room.muted,label:room.title)
+            }
+            if endpoint?.kind == .virtual && (used || expanded) {
+                Text("Virtual output · audio may be read by a recording app.").foregroundStyle(.orange).font(.caption)
             }
             if expanded {
                 Divider()
@@ -138,7 +162,7 @@ private struct RoomRow: View {
                     Text("Select this speaker to adjust timing.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.padding(.horizontal,14).padding(.vertical,12)
+        }.padding(.horizontal,10).padding(.vertical,compact ? 3:7)
             .background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:16))
             .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(used ? sea.opacity(0.35):.secondary.opacity(0.12)))
     }
@@ -150,9 +174,7 @@ private struct OutputChooser: View {
     let client: AudioApp
     var choices: [String] {
         let saved=level.outputs ?? []
-        let listed=app.mix.rooms.filter { room in
-            app.connected.contains(where:room.matches) || saved.contains(room.id)
-        }.map(\.id)
+        let listed=app.mix.roomIDs(app.connected,online:true) + app.mix.roomIDs(app.connected,online:false).filter(saved.contains)
         return listed + saved.subtracting(listed).sorted()
     }
     func label(_ uid: String) -> String {
@@ -186,7 +208,10 @@ struct MixerView: View {
     private var applications: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
-                if app.mix.hasRoutes {
+                if app.mix.allAppsTogether == true {
+                    Button("All apps follow Outputs · Restore per-app routing") { app.mix.allAppsTogether=false }
+                        .disabled(app.busy)
+                } else if app.mix.hasRoutes {
                     Text("App routes override Default outputs. Unidentified audio stays silent.").font(.caption).foregroundStyle(.secondary)
                 }
                 Text(app.apps.isEmpty && app.mix.levels.isEmpty ? "Play audio in an app to see it here." : "Default follows Outputs. Choose individual destinations to override it.")
@@ -213,7 +238,11 @@ struct MixerView: View {
                             Text(app.requested ? "Waiting for app input…" : "Start Sync to see this app’s level.")
                                 .foregroundStyle(.secondary).font(.caption)
                         }
-                        OutputChooser(app:app,level:binding,client:client).disabled(app.busy)
+                        if app.mix.allAppsTogether == true {
+                            Text("Output · Selected group").font(.caption).foregroundStyle(.secondary)
+                        } else {
+                            OutputChooser(app:app,level:binding,client:client).disabled(app.busy)
+                        }
                     }.padding(12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
                 }
                 if !app.mix.levels.isEmpty {
@@ -253,7 +282,7 @@ struct MixerView: View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync 2.3").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("HMH AudioSync 2.4").font(.system(size:17,weight:.bold,design:.rounded))
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
                     Text(app.status).lineLimit(1)
@@ -317,18 +346,22 @@ struct MixerView: View {
     private var defaultCount: Int { app.connected.filter { app.mix.defaultIDs.contains($0.uid) }.count }
     private var picker: some View {
         HStack {
-            Text("Default outputs").font(.system(size:16,weight:.semibold))
+            Text("Online").font(.system(size:16,weight:.semibold))
             Text("\(defaultCount) of \(app.connected.count)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !app.connected.isEmpty {
-                Button(app.connected.count==defaultCount ? "Clear":"Select all") {
-                    let select = app.connected.count != defaultCount
+                let physical=Set(app.connected.filter { $0.kind != .virtual && $0.kind != .aggregate }.map(\.uid))
+                let select = !physical.isSubset(of:app.mix.defaultIDs)
+                Button(select ? "Select speakers":"Clear") {
                     let ids = Set(app.connected.map(\.uid))
                     var mix=app.mix
-                    for i in mix.rooms.indices where ids.contains(mix.rooms[i].id) { mix.rooms[i].selected=select }
+                    for i in mix.rooms.indices where ids.contains(mix.rooms[i].id) {
+                        mix.rooms[i].selected=select && physical.contains(mix.rooms[i].id)
+                    }
                     app.mix=mix
                 }.buttonStyle(.link).disabled(app.busy)
             }
+            SmallButton("arrow.clockwise","Refresh Mac outputs") { app.refresh() }.disabled(app.busy)
             SmallButton("plus","Connect Bluetooth speaker") { openSettings("com.apple.BluetoothSettings") }
         }
     }
@@ -385,25 +418,54 @@ struct MixerView: View {
         }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
             .background(.regularMaterial).tint(sea)
     }
-    private var outputList: some View {
-        VStack(spacing:12) {
-            picker
-            if app.mix.hasRoutes {
-                Text("App routes also use their own outputs. Unlisted sources stay silent.")
-                    .font(.caption).foregroundStyle(.secondary)
-            }
-            ScrollView {
-                VStack(spacing:9) {
-                    if app.connected.isEmpty {
-                        VStack(spacing:10) {
-                            Image(systemName:"hifispeaker.2").font(.system(size:34)).foregroundStyle(sea)
-                            Text("No external outputs online").font(.headline)
-                            Text("Connect a Bluetooth speaker, HDMI or DisplayPort monitor, USB audio device or 3.5 mm headphones.")
-                                .foregroundStyle(.secondary).multilineTextAlignment(.center)
-                            Button("Open Bluetooth Settings") { openSettings("com.apple.BluetoothSettings") }
-                        }.frame(maxWidth:.infinity).padding(.vertical,24)
+    private func rows(online: Bool) -> some View {
+        ForEach(app.mix.roomIDs(app.connected,online:online),id:\.self) { key in
+            if let original=app.mix.rooms.first(where: { $0.id == key }) {
+                RoomRow(app:app,room:Binding(get:{ app.mix.rooms.first { $0.id == key } ?? original },set:{ value in
+                    if let index=app.mix.rooms.firstIndex(where: { $0.id == key }) {
+                        app.mix.rooms[index]=value
                     }
-                    ForEach($app.mix.rooms) { $room in RoomRow(app:app,room:$room) }
+                }))
+            }
+        }
+    }
+    private var outputList: some View {
+        VStack(spacing:8) {
+            if app.mix.hasSavedRoutes {
+                Picker("Playback",selection:Binding(get:{ app.mix.allAppsTogether == true },set:{ app.mix.allAppsTogether=$0 })) {
+                    Text("All apps").tag(true)
+                    Text("App routes").tag(false)
+                }.pickerStyle(.segmented).disabled(app.busy)
+                Text(app.mix.hasRoutes ? "টিক দেওয়া সব ডিভাইসে একসঙ্গে শুনতে All apps বাছুন।" :
+                     "সব অ্যাপ টিক দেওয়া গ্রুপে বাজবে। আগের রুট সেভ আছে।")
+                    .font(.callout).foregroundStyle(.secondary)
+            }
+            picker
+            ScrollView {
+                VStack(spacing:6) {
+                    rows(online:true)
+                    ForEach(app.informationOnly) { device in
+                        HStack {
+                            Image(systemName:"info.circle")
+                            Text(device.name).lineLimit(1)
+                            Spacer()
+                            Text(device.uid == SystemOutput.uid ? "Mixer input · Mac" : "Unavailable")
+                                .font(.caption).foregroundStyle(.secondary)
+                        }.padding(10).background(.background.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
+                    }
+                    if app.connected.isEmpty {
+                        Text("No playable outputs online").foregroundStyle(.secondary)
+                    }
+                    Button("Open Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }.buttonStyle(.link)
+                    let offline=app.mix.roomIDs(app.connected,online:false)
+                    if !offline.isEmpty {
+                        HStack {
+                            Text("Offline · \(offline.count)").font(.headline)
+                            Spacer()
+                            Text("Saved outputs").font(.caption).foregroundStyle(.secondary)
+                        }.padding(.top,8)
+                        rows(online:false)
+                    }
                 }.padding(.horizontal,1)
             }.scrollBounceBehavior(.basedOnSize)
             footer

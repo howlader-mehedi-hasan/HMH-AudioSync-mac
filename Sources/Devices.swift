@@ -17,6 +17,11 @@ enum OutputKind: String, Codable {
     case display = "DisplayPort"
     case usb = "USB"
     case wired = "3.5 mm"
+    case builtIn = "Built-in"
+    case airPlay = "AirPlay"
+    case virtual = "Virtual"
+    case aggregate = "Group"
+    case other = "Audio"
 }
 
 struct JackState: Equatable {
@@ -39,7 +44,7 @@ struct JackState: Equatable {
 }
 
 struct Endpoint: Equatable, Identifiable {
-    let uid: String
+    let hardwareUID: String
     let object: AudioObjectID
     let name: String
     let transport: UInt32
@@ -48,19 +53,49 @@ struct Endpoint: Equatable, Identifiable {
     let latency: Double
     var jack = JackState()
     var stereo: [UInt32] = []
+    var hidden=false
+    var members=[String]()
+    init(uid:String,object:AudioObjectID,name:String,transport:UInt32,inputs:Int,outputs:Int,rate:Double,latency:Double,
+         jack:JackState=JackState(),stereo:[UInt32]=[],hidden:Bool=false,members:[String]=[]) {
+        hardwareUID=uid; self.object=object; self.name=name; self.transport=transport
+        self.inputs=inputs; self.outputs=outputs; self.rate=rate; self.latency=latency
+        self.jack=jack; self.stereo=stereo; self.hidden=hidden; self.members=members
+    }
+    // A single HAL object can alternate between the jack and internal speakers.
+    // Existing 3.5 mm routes keep their original UID. Built-in speakers opt in separately.
+    var uid:String { kind == .builtIn ? hardwareUID+".hmh-internal" : hardwareUID }
     var id: String { uid }
     var kind: OutputKind? {
-        guard outputs > 0, !uid.hasPrefix("site.howlader.AudioSync.") else { return nil }
+        guard outputs > 0, !hidden, !hardwareUID.hasPrefix("site.howlader.AudioSync.") else { return nil }
         switch transport {
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
         case kAudioDeviceTransportTypeHDMI: return .hdmi
         case kAudioDeviceTransportTypeDisplayPort: return .display
         case kAudioDeviceTransportTypeUSB: return .usb
         case kAudioDeviceTransportTypeBuiltIn where jack.external: return .wired
-        default: return nil
+        case kAudioDeviceTransportTypeBuiltIn:
+            if jack.source == 0x6973706b || (jack.terminal == kAudioStreamTerminalTypeSpeaker && jack.plugged != true) ||
+                (jack.terminal == nil && jack.source == nil && jack.plugged == nil) { return .builtIn }
+            return nil
+        case kAudioDeviceTransportTypeAirPlay: return .airPlay
+        case kAudioDeviceTransportTypeVirtual: return .virtual
+        case kAudioDeviceTransportTypeAggregate:
+            return members.isEmpty || members.contains(where: { $0.hasPrefix("site.howlader.AudioSync.") }) ? nil : .aggregate
+        default: return .other
         }
     }
     var speaker: Bool { kind != nil }
+    var independentOnly: Bool { [.builtIn,.wired,.virtual,.aggregate,.airPlay,.other].contains(kind) }
+    var listed: Bool {
+        !hidden && outputs>0 && (!hardwareUID.hasPrefix("site.howlader.AudioSync.") || hardwareUID==SystemOutput.uid)
+    }
+    static func overlaps(_ devices:[Endpoint]) -> Bool {
+        var seen=Set<String>()
+        for d in devices {
+            for uid in [d.hardwareUID]+d.members where !seen.insert(uid).inserted { return true }
+        }
+        return false
+    }
     var supportsHeadphones: Bool {
         outputs == 2 && (kind == .wired || kind == .usb || kind == .bluetooth)
     }
@@ -138,7 +173,10 @@ enum HAL {
                         inputs: channels(id, input), outputs: width, rate: rate,
                         latency: latency(id, rate: rate),
                         jack: transport == kAudioDeviceTransportTypeBuiltIn && width > 0 ? jackState(id) : JackState(),
-                        stereo: width > 2 ? ids(id,kAudioDevicePropertyPreferredChannelsForStereo,output) : [])
+                        stereo: width > 2 ? ids(id,kAudioDevicePropertyPreferredChannelsForStereo,output) : [],
+                        hidden: value(id,kAudioDevicePropertyIsHidden,UInt32(0)) != 0,
+                        members: transport == kAudioDeviceTransportTypeAggregate ?
+                            ids(id,kAudioAggregateDevicePropertyActiveSubDeviceList).compactMap { string($0,kAudioDevicePropertyDeviceUID) } : [])
     }
     static func devices() -> [Endpoint] {
         ids(system, kAudioHardwarePropertyDevices).compactMap(device)

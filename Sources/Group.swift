@@ -13,7 +13,7 @@ final class PrivateDevice {
     }
 
     static func outputs(_ devices: [Endpoint]) throws -> PrivateDevice {
-        guard let first = devices.first, devices.allSatisfy({ $0.rate == first.rate }) else {
+        guard let first = devices.first, devices.allSatisfy({ $0.rate == first.rate && !$0.independentOnly }) else {
             throw AudioFailure("Separate clocks needed for different sample rates.")
         }
         let subs = devices.enumerated().map { index, d -> [String: Any] in

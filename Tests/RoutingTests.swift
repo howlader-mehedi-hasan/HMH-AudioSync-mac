@@ -45,7 +45,7 @@ private final class Sink: Playback {
         func state(_ all:[Endpoint],_ selected:UInt32=0,_ members:[String]=["loop"],_ eligible:Bool=true) -> SystemOutput.State {
             SystemOutput.assess(all,current:selected,members:members,selectable:eligible)
         }
-        precondition(!mac.speaker && !loop.speaker && state([bt]) == .missing && state([loop]) == .available)
+        precondition(!mac.speaker && mac.listed && loop.speaker && state([bt]) == .missing && state([loop]) == .available)
         precondition(state([loop,mac]) == .ready && state([loop,mac],89) == .selected)
         precondition(state([mac]) == .offline && state([loop,mac],0,["loop"],false) == .offline)
         precondition(state([loop,mac],0,["BT"]) == .conflict)
@@ -66,10 +66,9 @@ private final class Sink: Playback {
         precondition(!usb.supportsHeadphones && !dp.supportsHeadphones && !hdmi.supportsHeadphones)
         precondition(device("DAC",kAudioDeviceTransportTypeUSB).supportsHeadphones)
         let candidates = [bt,hdmi,dp,usb,jack,line]
-        let excluded = [mic,internalOutput,device("Headphones",builtIn),
+        let excluded = [mic,
                         device("Unplugged",builtIn,jack:JackState(terminal:kAudioStreamTerminalTypeHeadphones,plugged:false)),
                         device("Speakers",builtIn,jack:JackState(terminal:kAudioStreamTerminalTypeSpeaker,plugged:true)),
-                        device("BlackHole",kAudioDeviceTransportTypeVirtual),
                         device("Aggregate",kAudioDeviceTransportTypeAggregate),
                         device("site.howlader.AudioSync.fake",kAudioDeviceTransportTypeUSB)]
         precondition(candidates.compactMap(\.kind) == [.bluetooth,.hdmi,.display,.usb,.wired,.wired])
@@ -87,7 +86,41 @@ private final class Sink: Playback {
         old.discover(candidates)
         precondition(old.active(candidates) == [bt] && old.rooms[0].title == "Bedroom")
         precondition(old.master == 0.42 && old.delays([bt])["BT"] == 12)
-        print("PASS: physical outputs alone, virtual/self/internal rejection, preferred channels and v1.0 migration")
+        let air=device("AirPlay",kAudioDeviceTransportTypeAirPlay)
+        var aggregate=device("Studio",kAudioDeviceTransportTypeAggregate)
+        aggregate.members=[bt.uid,hdmi.uid]
+        var hidden=air
+        hidden.hidden=true
+        precondition(!hidden.listed && !hidden.speaker)
+        precondition([air,aggregate,loop,internalOutput,device("Dock",0)].compactMap(\.kind)==[.airPlay,.aggregate,.virtual,.builtIn,.other])
+        precondition(Endpoint.overlaps([aggregate,bt]) && !Endpoint.overlaps([aggregate,air]))
+        var groupedMix=Mix()
+        let inventory=[air,bt,aggregate,loop,hdmi]
+        groupedMix.discover(inventory)
+        groupedMix.choose(bt.uid,selected:true,devices:inventory)
+        groupedMix.choose(air.uid,selected:true,devices:inventory)
+        groupedMix.choose(aggregate.uid,selected:true,devices:inventory)
+        precondition(groupedMix.defaultIDs==[air.uid,aggregate.uid])
+        groupedMix.choose(hdmi.uid,selected:true,devices:inventory)
+        precondition(groupedMix.defaultIDs==[air.uid,hdmi.uid])
+        precondition(groupedMix.roomIDs(inventory,online:true).prefix(3).contains(hdmi.uid))
+        groupedMix.rooms[1].alias="Bedroom"
+        let renamed=Endpoint(uid:bt.uid,object:bt.object,name:"New Bluetooth name",transport:bt.transport,inputs:1,outputs:2,rate:44100,latency:123)
+        groupedMix.discover([renamed])
+        precondition(groupedMix.rooms[1].name==renamed.name && groupedMix.rooms[1].title=="Bedroom")
+        print("PASS: group/member exclusivity, hardware first and renamed output preserves custom alias")
+        precondition(internalOutput.uid != jack.uid && internalOutput.hardwareUID == jack.hardwareUID)
+        var sorted=Mix()
+        sorted.discover([bt,jack])
+        sorted.rooms[1].selected=true
+        sorted.discover([air,internalOutput,mac,hdmi,loop])
+        let present=[air,internalOutput,mac,hdmi,loop]
+        precondition(sorted.active(present).isEmpty)
+        precondition(Set(sorted.roomIDs(present,online:true)) == Set([air.uid,internalOutput.uid,hdmi.uid,loop.uid]))
+        precondition(Set(sorted.roomIDs(present,online:false)) == Set([bt.uid,jack.uid]))
+        precondition(sorted.active([jack]) == [jack])
+        print("PASS: online then offline, independent built-in and jack keys, AirPlay, virtual, aggregate conflict, hidden/self filtering")
+        print("PASS: physical outputs, preferred channels and v1.0 migration")
 
         var online = [bt,hdmi,usb,jack] + [mic]
         let sink = Sink()
@@ -240,6 +273,29 @@ private final class Sink: Playback {
         online.append(jack)
         app.refresh()
         try await settle([bt,usb,jack])
+        let preserved=app.mix.levels
+        online += [internalOutput,loop,mac,air]
+        app.refresh()
+        var whole=app.mix
+        whole.allAppsTogether=true
+        let ids=Set([hdmi.uid,bt.uid,internalOutput.uid,loop.uid,air.uid])
+        for i in whole.rooms.indices { whole.rooms[i].selected=ids.contains(whole.rooms[i].id) }
+        app.mix=whole
+        try await settle([bt,hdmi,internalOutput,loop,air])
+        precondition(app.informationOnly == [mac] && !app.mix.hasRoutes && app.mix.hasSavedRoutes)
+        let groupPlan=AppPlan(app.apps,levels:app.mix.inputMix.levels,meterAll:true)
+        precondition(groupPlan.matrix(app.mix.inputMix,devices:app.active)==Array(repeating:1,count:15))
+        let savedTogether=try JSONDecoder().decode(Mix.self,from:JSONEncoder().encode(app.mix))
+        precondition(savedTogether.inputMix==app.mix.inputMix && savedTogether.levels==preserved)
+        var empty=app.mix
+        for i in empty.rooms.indices { empty.rooms[i].selected=false }
+        app.mix=empty
+        try await settle([])
+        precondition(sink.parked && app.requested)
+        app.mix.allAppsTogether=false
+        try await settle([bt,usb,jack])
+        precondition(app.mix.levels==preserved && app.mix.hasRoutes)
+        print("PASS: five concurrent outputs, uncheck all holds silence, one group with saved app route restoration")
         app.stop()
         print("PASS: explicit unity routing, unplug/rejoin, no fallback, offline wake, app PID replacement and live switch")
         print("PASS: simulated unplug, same-UID speaker switch, saved-only rejoin, sleep/wake, held audio and stop")
