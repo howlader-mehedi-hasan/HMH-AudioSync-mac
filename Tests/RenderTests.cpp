@@ -94,11 +94,17 @@ int main(int argc, char**) {
     float small[441*2], full[480*2];
     AudioBufferList f{1,{{2,sizeof small,small}}}, g{1,{{2,sizeof full,full}}};
     for (unsigned i=0;i<n;++i) in[2*i]=in[2*i+1]=float(sin(i*2*M_PI/48.));
+    ASPrepareInput(&producer,1,false);
+    uint8_t both[]={0,1,0,1};
+    ASRouting(&producer,2,both);
+    float routed[4*n]{};
+    for (unsigned i=0;i<n;++i) routed[4*i+2]=routed[4*i+3]=in[2*i];
+    AudioBufferList simultaneous{1,{{4,sizeof routed,routed}}};
     unsigned steps=argc>1?720000:1000;
     double t1=0,t2=0;
     for (unsigned i=0;i<steps;++i) {
         double t=i*.01;
-        producer.capture(&src,llround((t+10)/secondsPerTick));
+        producer.capture(&simultaneous,llround((t+10)/secondsPerTick));
         while (t1<=t) { a->output(&f,10+t1); t1+=.010001; }
         while (t2<=t) { b->output(&g,10+t2); t2+=.009999; }
         if (i>200) {

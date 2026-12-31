@@ -65,6 +65,8 @@ static void mixedOutputs() {
     ASBus bus(48000,2);
     ASRoute input(bus,48000,0);
     ASPrepareInput(&input,2,false);
+    uint8_t matrix[]={0,1,0, 0,1,0};
+    ASRouting(&input,2,matrix);
     ASAppGain(&input,0,.5f);
     ASAppGain(&input,1,0);
     unsigned width=2;

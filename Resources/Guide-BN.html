@@ -12,7 +12,7 @@ strong{color:var(--accent)}ol,ul{padding-left:25px}small{opacity:.85}
 @media print{header,section{break-inside:avoid;color:black;background:white;padding:0}main{padding:0}body{font-size:14px}}
 </style>
 <main>
-<header><small>MAC MINI M4 &nbsp; / &nbsp; বাংলা গাইড &nbsp; / &nbsp; ২.০</small>
+<header><small>MAC MINI M4 &nbsp; / &nbsp; বাংলা গাইড &nbsp; / &nbsp; ২.১</small>
 <h1>HMH AudioSync</h1>একই অডিও, আলাদা ঘর, এক জায়গা থেকে নিয়ন্ত্রণ।</header>
 <section><h2>প্রথমবার চালু করুন</h2>
 <ol>
@@ -23,7 +23,16 @@ strong{color:var(--accent)}ol,ul{padding-left:25px}small{opacity:.85}
 </ol></section>
 <section><h2>Apps থেকে আলাদা ভলিউম</h2>
 <p><strong>Start Sync</strong> চালু করে Chrome ও Spotify-তে অডিও চালান। <strong>Apps</strong> ট্যাবে Chrome-এর স্লাইডার ৪০% এবং Spotify ৮০% করুন। স্পিকার আইকনে শুধু ওই অ্যাপটি মিউট হবে। একই অ্যাপের হেল্পারগুলো একসঙ্গে থাকে। ব্রাউজারের ট্যাবগুলো আলাদাভাবে নিয়ন্ত্রণ করা যায় না।</p>
-<p><strong>Reset</strong> একটি অ্যাপের আর <strong>Reset all app levels</strong> সব অ্যাপের লেভেল আগের অবস্থায় ফেরায়। প্রথমবার বদলালে অ্যাপের আলাদা অডিও চ্যানেল তৈরি হতে একটু সময় লাগে। সংযোগ ব্যর্থ হলে বার্তা দেখুন। নতুন করে চালু হওয়া অ্যাপ শনাক্ত হওয়ার আগে সাধারণ মিক্সে বাজতে পারে।</p></section>
+<p><strong>Reset</strong> একটি অ্যাপের ভলিউম, মিউট ও আউটপুট আগের অবস্থায় ফেরায়। <strong>Reset all app levels</strong> সব অ্যাপের ভলিউম ও মিউট রিসেট করে এবং আলাদা আউটপুট নির্বাচন রেখে দেয়। প্রথমবার বদলালে অ্যাপের আলাদা অডিও চ্যানেল তৈরি হতে একটু সময় লাগে। সংযোগ ব্যর্থ হলে বার্তা দেখুন। আলাদা আউটপুট রুট না থাকলে নতুন অ্যাপ শনাক্ত হওয়ার আগে সাধারণ মিক্সে বাজতে পারে।</p></section>
+<section><h2>প্রতিটি অ্যাপ কোন ডিভাইসে বাজবে</h2>
+<ol>
+<li><strong>Outputs → Default outputs</strong> থেকে সাধারণ অডিও কোন ডিভাইসগুলোতে শুনবেন বেছে নিন। এটি AudioSync-এর নিজস্ব গ্রুপ। Mac-এর Sound Settings একই থাকবে।</li>
+<li><strong>Apps → Google Chrome → Output</strong> খুলে শুধু HDMI মনিটর বাছুন। <strong>Spotify → Output</strong> থেকে একবারে একটি করে দুই M4 স্পিকার বাছুন। চাইলে Zoom-এর জন্য হেডফোন বেছে নিন। এটি শুধু শোনার আউটপুট বদলায়। কলের মাইক অপরিবর্তিত থাকে।</li>
+<li>আলাদা আউটপুট বাছলে সেই অ্যাপটি শুধু টিক দেওয়া ডিভাইসে বাজবে। এক আউটপুটে একাধিক অ্যাপ মেশানো যাবে। আলাদা রুটের ডিভাইসে <strong>Default outputs</strong> তালিকায় টিক দেওয়া জরুরি নয়। ওই তালিকার টিক সরালেও অ্যাপের আলাদা রুট থাকবে।</li>
+<li>সব আলাদা টিক সরালে <strong>No outputs · silent</strong> দেখাবে। আবার সাধারণ গ্রুপে পাঠাতে <strong>Output → Default</strong> বাছুন। ভলিউম অপরিবর্তিত থাকবে। <strong>Closed</strong> অ্যাপের সেভ করা সেটিংসও বদলাতে পারবেন।</li>
+<li>ডিভাইস বিচ্ছিন্ন হলে <strong>offline</strong> দেখাবে। বাকি নির্বাচিত ডিভাইস চলবে। কোনো গন্তব্য না থাকলে সেই অ্যাপ নীরব থাকবে। একই ডিভাইস ফিরে এলে আবার যোগ হবে। শুধু আলাদা রুট ব্যবহার করলে সাধারণ গ্রুপ ফাঁকা রাখা যায়। সেক্ষেত্রে Default অ্যাপগুলো নীরব থাকবে।</li>
+</ol>
+<p>যেকোনো অ্যাপের আলাদা রুট থাকলে শনাক্ত করা যায়নি এমন অডিও অন্য আউটপুটে পাঠানো হয় না। নতুন অ্যাপ শনাক্ত হওয়া বা রুট বদলানোর সময় সাময়িক বিরতি হতে পারে। কিছু সিস্টেম সাউন্ড বাদ পড়তে পারে। <strong>Stop Sync</strong> বা <strong>Quit</strong> করলে আবার macOS-এর সাধারণ রাউটিং চালু হয়। ব্যক্তিগত কলের আগে অল্প ভলিউমে গন্তব্য নিশ্চিত করুন।</p></section>
 <section><h2>Sound, EQ ও প্রোফাইল</h2>
 <p><strong>Sound → Edit sound for</strong> থেকে সবার জন্য <strong>Default for all outputs</strong> বা একটি নির্দিষ্ট ডিভাইস বাছুন। প্রথমে প্রসেসিং বন্ধ থাকে। <strong>Bypass</strong> বন্ধ করুন অথবা প্রোফাইল বাছুন। Music-এ বেস ও ট্রেবল, Movie-তে বেস ও ডায়ালগ, Voice-এ কথা এবং Night-এ কম পিক লেভেল গুরুত্ব পায়।</p>
 <p>প্রথমে মাস্টার ভলিউম কমান। <strong>Volume boost</strong> ও <strong>Bass boost</strong> সর্বোচ্চ +১২ dB। দশটি ব্যান্ডে ±১২ dB পর্যন্ত পরিবর্তন করা যায়। প্রসেসিং চালু থাকলে পিক লিমিটার কাজ করে। Night-এর EQ বা Boost বদলালে কাস্টম সেটিং ও সাধারণ পিক সীমা কার্যকর হবে। <strong>Balance</strong> স্লাইডারে বাম বা ডান চ্যানেল কমাতে পারবেন। পাশের বোতাম চাপলে ব্যালান্স মাঝখানে ফিরবে।</p>

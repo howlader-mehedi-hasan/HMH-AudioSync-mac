@@ -46,13 +46,14 @@ private struct RoomRow: View {
     @Binding var room: Room
     var expanded: Bool { app.expandedRoom == room.id }
     var endpoint: Endpoint? { app.connected.first { room.matches($0) } }
+    var used: Bool { app.active.contains { $0.uid == room.id } }
     var delay: Double { app.mix.delays(app.active)[room.id] ?? room.manual ?? 0 }
     var manual: Binding<Double> {
         Binding(get:{delay.rounded()},set:{room.manual=min(1000,max(0,$0.rounded()))})
     }
     var rowLabel: String {
         guard endpoint != nil else { return "Offline" }
-        if room.selected { return String(format:"+%.0f ms",delay) }
+        if used { return String(format:room.selected ? "+%.0f ms" : "App · +%.0f ms",delay) }
         return "Connected"
     }
     var body: some View {
@@ -69,7 +70,7 @@ private struct RoomRow: View {
                         Text((room.kind ?? .bluetooth).rawValue)
                         Text("·").accessibilityHidden(true)
                         Text(rowLabel).monospacedDigit()
-                        if endpoint != nil,room.selected {
+                        if endpoint != nil,used {
                             Text("·").accessibilityHidden(true)
                             Text(room.manual != nil ? "Manual":(app.calibrated ? "Calibrated":"Estimated"))
                         }
@@ -104,7 +105,7 @@ private struct RoomRow: View {
                         Text(String(format:"%.1f kHz · %.0f ms reported",d.rate/1000,d.latency))
                     }
                 }.font(.caption).foregroundStyle(.secondary)
-                if endpoint != nil && room.selected {
+                if endpoint != nil && used {
                     HStack {
                         Text("Delay").fontWeight(.medium)
                         Spacer()
@@ -124,10 +125,14 @@ private struct RoomRow: View {
                             .buttonStyle(.link).help("Use device estimates for the group until all rooms are calibrated again")
                     }
                 } else if endpoint == nil {
-                    Button("Forget saved speaker") {
-                        let id=room.id
-                        if app.soundID==id { app.soundID="" }
-                        app.mix.rooms.removeAll { $0.id==id }
+                    if app.mix.explicitIDs.contains(room.id) {
+                        Text("Saved in Apps. Remove that route before forgetting this output.").font(.caption)
+                    } else {
+                        Button("Forget saved speaker") {
+                            let id=room.id
+                            if app.soundID==id { app.soundID="" }
+                            app.mix.rooms.removeAll { $0.id==id }
+                        }
                     }
                 } else {
                     Text("Select this speaker to adjust timing.").font(.caption).foregroundStyle(.secondary)
@@ -135,7 +140,45 @@ private struct RoomRow: View {
             }
         }.padding(.horizontal,14).padding(.vertical,12)
             .background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:16))
-            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(room.selected && endpoint != nil ? sea.opacity(0.35):.secondary.opacity(0.12)))
+            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(used ? sea.opacity(0.35):.secondary.opacity(0.12)))
+    }
+}
+
+private struct OutputChooser: View {
+    @ObservedObject var app: Controller
+    @Binding var level: AppLevel
+    let client: AudioApp
+    var choices: [String] {
+        let saved=level.outputs ?? []
+        let listed=app.mix.rooms.filter { room in
+            app.connected.contains(where:room.matches) || saved.contains(room.id)
+        }.map(\.id)
+        return listed + saved.subtracting(listed).sorted()
+    }
+    func label(_ uid: String) -> String {
+        let room=app.mix.rooms.first { $0.id==uid }
+        let connected=room.map { app.connected.contains(where:$0.matches) } ?? false
+        return (room?.title ?? "Saved output") + (connected ? "" : " (offline)")
+    }
+    var summary: String {
+        guard let saved=level.outputs else { return "Default · selected outputs" }
+        return saved.isEmpty ? "No outputs · silent" : choices.filter(saved.contains).map(label).joined(separator:", ")
+    }
+    var body: some View {
+        HStack(alignment:.firstTextBaseline) {
+            Menu("Output") {
+                Button { level.outputs=nil } label: {
+                    Label("Default · selected outputs",systemImage:level.outputs == nil ? "checkmark":"speaker.wave.2")
+                }
+                Divider()
+                ForEach(choices,id:\.self) { uid in
+                    Toggle(label(uid),isOn:Binding(get:{ level.outputs?.contains(uid) == true },
+                        set:{ value in if value != (level.outputs?.contains(uid) == true) { level.select(uid) } }))
+                }
+            }.fixedSize()
+            Text(summary).font(.caption).foregroundStyle(.secondary).fixedSize(horizontal:false,vertical:true)
+            Spacer(minLength:0)
+        }.accessibilityLabel("Output for "+client.name)
     }
 }
 
@@ -144,23 +187,37 @@ struct MixerView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
                 if let text=app.appMessage { Text(text).foregroundStyle(.orange) }
-                Text(app.apps.isEmpty ? "Play audio in an app to see it here." : "App levels apply during sync. Adjusted apps can stay visible while paused.")
+                Text(app.apps.isEmpty && app.mix.levels.isEmpty ? "Play audio in an app to see it here." : "Default follows Outputs. Choose individual destinations to override it.")
                     .font(.callout).foregroundStyle(.secondary)
-                ForEach(app.apps) { client in
+                ForEach(app.mix.appRows(app.apps)) { client in
                     let binding = Binding<AppLevel>(get:{ app.mix.levels[client.id] ?? AppLevel() },
-                                                    set:{ app.mix.setApp(client.id,$0) })
+                                                    set:{ value in
+                        var updated=value
+                        updated.name=client.name
+                        app.mix.setApp(client.id,updated)
+                    })
                     VStack(alignment:.leading,spacing:8) {
                         HStack {
                             Text(client.name).font(.headline).lineLimit(1).help(client.id)
                             Spacer()
+                            if client.processes.isEmpty { Text("Closed").font(.caption).foregroundStyle(.secondary) }
                             Button("Reset") { binding.wrappedValue=AppLevel() }
-                                .buttonStyle(.link).disabled(binding.wrappedValue == AppLevel())
+                                .buttonStyle(.link).disabled(app.busy || binding.wrappedValue == AppLevel())
                         }
                         Level(volume:binding.volume,muted:binding.muted,label:client.name)
+                        OutputChooser(app:app,level:binding,client:client).disabled(app.busy)
                     }.padding(12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
                 }
                 if !app.mix.levels.isEmpty {
-                    Button("Reset all app levels") { app.mix.apps=nil }
+                    Button("Reset all app levels") {
+                        var next=app.mix
+                        for (key,var value) in next.levels {
+                            value.volume=1
+                            value.muted=false
+                            next.setApp(key,value)
+                        }
+                        app.mix=next
+                    }
                 }
             }.frame(maxWidth:.infinity,alignment:.leading)
         }
@@ -207,7 +264,7 @@ struct MixerView: View {
                         .fontWeight(.semibold).frame(minWidth:95)
                 }.buttonStyle(.borderedProminent).tint(app.requested ? Color.red:Color(red:0,green:0.43,blue:0.41))
                     .controlSize(.large)
-                    .disabled(!app.requested && (app.active.isEmpty || app.testing != nil))
+                    .disabled(!app.requested && ((app.active.isEmpty && !app.mix.hasRoutes) || app.testing != nil))
             }
             Level(volume:$app.mix.master,muted:$app.mix.muted,label:"all speakers")
                 .controlSize(.large)
@@ -230,19 +287,20 @@ struct MixerView: View {
                     Spacer()
                     SmallButton("xmark","Dismiss") { app.notice=nil }
                 }
-            } else if app.active.isEmpty && !app.connected.isEmpty {
+            } else if app.active.isEmpty && !app.connected.isEmpty && !app.mix.hasRoutes {
                 Text("Select one or more outputs, then start sync.").foregroundStyle(.secondary)
             }
         }.font(.callout).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
     }
+    private var defaultCount: Int { app.connected.filter { app.mix.defaultIDs.contains($0.uid) }.count }
     private var picker: some View {
         HStack {
-            Text("Outputs").font(.system(size:16,weight:.semibold))
-            Text("\(app.active.count) of \(app.connected.count) selected").font(.caption).foregroundStyle(.secondary)
+            Text("Default outputs").font(.system(size:16,weight:.semibold))
+            Text("\(defaultCount) of \(app.connected.count)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !app.connected.isEmpty {
-                Button(app.connected.count==app.active.count ? "Clear":"Select all") {
-                    let select = app.connected.count != app.active.count
+                Button(app.connected.count==defaultCount ? "Clear":"Select all") {
+                    let select = app.connected.count != defaultCount
                     let ids = Set(app.connected.map(\.uid))
                     var mix=app.mix
                     for i in mix.rooms.indices where ids.contains(mix.rooms[i].id) { mix.rooms[i].selected=select }
@@ -294,6 +352,10 @@ struct MixerView: View {
     private var outputList: some View {
         VStack(spacing:12) {
             picker
+            if app.mix.hasRoutes {
+                Text("App routes also use their own outputs. Unlisted sources stay silent.")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
             ScrollView {
                 VStack(spacing:9) {
                     if app.connected.isEmpty {

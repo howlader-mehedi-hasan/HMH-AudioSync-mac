@@ -26,6 +26,32 @@ func endpoint(_ uid: String, _ latency: Double) -> Endpoint {
         let savedApps = try JSONDecoder().decode(Mix.self,from:JSONEncoder().encode(fixture))
         precondition(savedApps == fixture)
         print("PASS: Chrome helper and Spotify fixtures, self exclusion, close/rejoin and saved gain")
+        var choice=AppLevel()
+        choice.select("monitor")
+        choice.select("speaker")
+        choice.name="Chrome"
+        fixture.setApp(apps[0].id,choice)
+        let rerun=try JSONDecoder().decode(Mix.self,from:JSONEncoder().encode(fixture))
+        precondition(rerun.explicitIDs==["monitor","speaker"] && rerun.appRows([]).first?.name=="Chrome")
+        let devices=[endpoint("monitor",19),endpoint("speaker",123)]
+        var routes=rerun
+        routes.discover(devices)
+        routes.rooms[1].selected=true
+        let strict=AppPlan(apps,levels:routes.levels)
+        precondition(strict.matrix(routes.inputMix,devices:devices)==[0,1,0, 0,1,1])
+        let standby=AppPlan([],levels:routes.levels)
+        precondition(standby.matrix(routes.inputMix,devices:devices)==[0,0])
+        let original=AppPlan()
+        precondition(original.matrix(routes.inputMix,devices:devices)==[0,0])
+        routes.setApp(apps[0].id,AppLevel())
+        precondition(original.matrix(routes.inputMix,devices:devices)==[0,1])
+        print("PASS: guarded app isolation, simultaneous default group, no unassigned fallback during handoff")
+        choice.select("monitor"); choice.select("speaker")
+        precondition(choice.outputs == [] && choice.outputs != nil)
+        choice.outputs=nil
+        fixture.setApp(apps[0].id,choice)
+        precondition(!fixture.hasRoutes)
+        print("PASS: output chooser multi-select, stable saved IDs, closed rows, explicit silence and default reset")
         let all = [endpoint("1",123),endpoint("2",123),endpoint("3",94)]
         var m = Mix()
         m.discover(all)

@@ -48,18 +48,19 @@ final class Engine {
     private var group: PrivateDevice?
     private var warming: Tap?
     var appPlan: AppPlan { tap?.plan ?? AppPlan() }
-    func updateApps(_ levels: [String:AppLevel]) {
-        tap?.update(levels)
-        warming?.update(levels)
+    func hold() { if let bus { ASHold(bus) } }
+    func updateApps(_ mix: InputMix) {
+        tap?.update(mix,devices:speakers)
+        warming?.update(mix,devices:speakers)
     }
     func cancelWarmup() { warming?.stop(); warming=nil }
-    @MainActor func install(_ candidate: Tap, levels: [String:AppLevel]) async throws {
+    @MainActor func install(_ candidate: Tap, mix: InputMix) async throws {
         guard let bus, candidate.rate == rate else { throw AudioFailure("Capture format changed.") }
         warming = candidate
         defer {
             if warming === candidate { candidate.stop(); warming=nil }
         }
-        try candidate.start(bus,levels:levels,waiting:true)
+        try candidate.start(bus,mix:mix,devices:speakers,waiting:true)
         for _ in 0..<60 {
             try Task.checkCancellation()
             guard warming === candidate else { throw CancellationError() }
@@ -91,14 +92,19 @@ final class Engine {
         return Set(speakers.indices.compactMap { ASLastSignal(bus,UInt32($0)) > cutoff ? speakers[$0].uid : nil })
     }
 
-    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false, plan: AppPlan = AppPlan(), levels: [String:AppLevel] = [:]) throws {
+    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false, plan: AppPlan = AppPlan(), mix: InputMix? = nil) throws {
         speakers = devices
         if systemAudio { tap = try Tap(plan) }
-        guard let mixer = ASCreate(rate, UInt32(speakers.count)) else { throw AudioFailure("Unsupported audio rate.") }
+        guard let mixer = ASCreate(rate, UInt32(max(1,speakers.count))) else { throw AudioFailure("Unsupported audio rate.") }
         bus = mixer
         do {
-            try connect(devices, separate: separate)
-            try tap?.start(mixer,levels:levels,waiting:false)
+            if devices.isEmpty && systemAudio {
+                ASHold(mixer)
+            } else {
+                try connect(devices, separate: separate)
+            }
+            let initial=mix ?? InputMix(defaults:Set(devices.map(\.uid)),levels:[:])
+            try tap?.start(mixer,mix:initial,devices:devices,waiting:false)
         } catch {
             close()
             throw error
@@ -116,6 +122,7 @@ final class Engine {
             // Keep the muted system tap alive across route changes so the original never leaks through.
             closeOutputs()
             ASResize(bus,UInt32(devices.count))
+            tap?.invalidateLayout()
         }
         speakers=devices
         independent=false
@@ -172,6 +179,7 @@ final class Engine {
         group = nil
     }
     func park() {
+        hold()
         closeOutputs()
         speakers = []
     }

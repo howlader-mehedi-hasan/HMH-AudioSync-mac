@@ -21,6 +21,8 @@ uint64_t ASCaptured(ASBus *);
 ASRoute *ASInput(ASBus *);
 void ASPrepareInput(ASRoute *, uint32_t count, bool waiting);
 void ASAppGain(ASRoute *, uint32_t index, float gain);
+void ASRouting(ASRoute *, uint32_t rooms, const uint8_t *matrix);
+void ASHold(ASBus *);
 void ASActivateInput(ASRoute *);
 ASRoute *ASOutput(ASBus *, double rate, uint32_t first, uint32_t count, const uint32_t *channels);
 bool ASSetPair(ASRoute *, uint32_t room, uint32_t left, uint32_t right);

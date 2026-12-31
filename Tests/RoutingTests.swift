@@ -160,6 +160,46 @@ private final class Sink: Playback {
         app.refresh()
         app.stop()
         precondition(sink.closed && !app.requested && app.status == "Standby")
+        var routes=app.mix
+        for i in routes.rooms.indices { routes.rooms[i].selected=false }
+        let chrome=AudioApp(id:"com.google.chrome",name:"Chrome",processes:[40])
+        let spotify=AudioApp(id:"com.spotify.client",name:"Spotify",processes:[41])
+        routes.setApp(chrome.id,AppLevel(outputs:[hdmi.uid]))
+        routes.setApp(spotify.id,AppLevel(outputs:[bt.uid,usb.uid]))
+        app.mix=routes
+        app.setApps([chrome,spotify])
+        online=[bt,hdmi,usb,dp]
+        app.refresh()
+        app.toggle()
+        try await settle([bt,hdmi,usb])
+        online=[bt,usb,dp]
+        app.refresh()
+        try await settle([bt,usb])
+        let guarded=AppPlan(app.apps,levels:app.mix.levels)
+        precondition(guarded.guarded && guarded.matrix(app.mix.inputMix,devices:app.active)==[0,0,1,0,0,1])
+        online=[dp]
+        app.refresh()
+        try await settle([])
+        precondition(app.requested && sink.parked && !sink.closed)
+        app.sleepNow()
+        app.wakeUp()
+        try await settle([])
+        precondition(app.requested && sink.parked && !sink.closed)
+        let reopened=AudioApp(id:chrome.id,name:chrome.name,processes:[99])
+        app.setApps([reopened,spotify])
+        online=[hdmi,bt,usb,dp]
+        app.refresh()
+        try await settle([bt,hdmi,usb])
+        let restarted=AppPlan(app.apps,levels:app.mix.levels)
+        precondition(restarted.exclusions(5)==[5,99,41])
+        precondition(restarted.matrix(app.mix.inputMix,devices:app.active)==[0,0,1,0,1,0,0,0,1])
+        app.mix.setApp(chrome.id,AppLevel(outputs:[jack.uid]))
+        try await settle([bt,usb])
+        online.append(jack)
+        app.refresh()
+        try await settle([bt,usb,jack])
+        app.stop()
+        print("PASS: explicit unity routing, unplug/rejoin, no fallback, offline wake, app PID replacement and live switch")
         print("PASS: simulated unplug, same-UID speaker switch, saved-only rejoin, sleep/wake, held audio and stop")
     }
 }

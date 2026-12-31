@@ -1,0 +1,57 @@
+#include "../Sources/Render.cpp"
+#include <cassert>
+#include <cstdio>
+
+int main() {
+    ASBus bus(48000,4);
+    ASRoute input(bus,48000,0);
+    ASPrepareInput(&input,3,false);
+    ASAppGain(&input,1,.5f);
+    // Residual, Chrome, Spotify, Zoom. HDMI shares Chrome and Spotify.
+    uint8_t table[]={0,1,1,0, 0,0,1,0, 0,0,1,0, 0,0,0,1};
+    ASRouting(&input,4,table);
+    unsigned widths[]={2,2,2,2};
+    auto out=ASOutput(&bus,48000,0,4,widths);
+    float data[480*8]{}, rendered[480*8]{};
+    AudioBufferList src{1,{{8,sizeof data,data}}}, dst{1,{{8,sizeof rendered,rendered}}};
+    for (unsigned j=0;j<4;j++) ASSet(&bus,j,.5,0);
+    for (unsigned i=0;i<480;i++) {
+        float frame[]={.85f,.85f, .32f,0, 0,.24f, -.12f,.06f};
+        copy_n(frame,8,data+i*8);
+    }
+    auto tick=[&](unsigned j) {
+        double now=2+j*.01;
+        input.capture(&src,llround(now/secondsPerTick));
+        out->output(&dst,now);
+    };
+    for (unsigned j=0;j<25;j++) tick(j);
+    auto check=[&](float a,float b,float c,float d,float e,float f,float g,float h){
+        float expected[]={a,b,c,d,e,f,g,h};
+        for (unsigned i=0;i<480*8;i++) assert(abs(rendered[i]-expected[i%8])<.00001f);
+    };
+    check(.16,.06,0,.06,0,.06,-.06,.03);
+    puts("PASS: simultaneous Chrome + Spotify on HDMI, Spotify on two speakers, isolated Zoom headphones, no residual");
+    // Switch Chrome to the headset at unity, leaving both Spotify outputs untouched.
+    table[1]=0; table[13]=1;
+    ASRouting(&input,4,table);
+    tick(25);
+    check(0,0,0,.06,0,.06,0,0);
+    for (unsigned j=26;j<48;j++) tick(j);
+    check(0,.06,0,.06,0,.06,.1,.03);
+    ASAppGain(&input,1,0);
+    for (unsigned j=48;j<70;j++) tick(j);
+    check(0,0,0,0,0,0,.1,.03);
+    ASHold(&bus);
+    tick(70);
+    check(0,0,0,0,0,0,0,0);
+    ASClose(out);
+    ASResize(&bus,2);
+    out=ASOutput(&bus,48000,0,2,widths);
+    ASSet(&bus,0,1,0); ASSet(&bus,1,1,0);
+    uint8_t defaults[]={1,0,0,0, 0,1,0,0};
+    ASRouting(&input,2,defaults);
+    for (unsigned j=71;j<95;j++) tick(j);
+    check(.85,.85,.32,0,0,0,0,0);
+    ASClose(out);
+    puts("PASS: hot routing drops stale data, unaffected outputs continue, isolated mute, hold, resize, default residual");
+}

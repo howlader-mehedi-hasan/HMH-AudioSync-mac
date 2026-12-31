@@ -30,7 +30,10 @@ app: .build/AudioSync .build/AudioSync.icns Resources/Info.plist Resources/Guide
 	$(SWIFT) -O $^ -lc++ -o $@
 .build/dsptests: Tests/DSPTests.cpp Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
 	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
-check: .build/rendertests .build/signaltests .build/routingtests .build/dsptests
+.build/destinations: Tests/DestinationTests.cpp Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
+	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
+check: .build/rendertests .build/signaltests .build/routingtests .build/dsptests .build/destinations
+	.build/destinations
 	.build/dsptests
 	.build/rendertests
 	.build/signaltests

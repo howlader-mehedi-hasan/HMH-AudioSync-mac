@@ -5,6 +5,7 @@
 #include <cmath>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 using namespace std;
@@ -35,6 +36,8 @@ void ASChirp(float *dst, uint32_t n, double rate) {
 
 struct Room {
     ToneDSP tone;
+    atomic<U64> floor{0};
+    U64 observedFloor=0;
     atomic<float> level{0};
     atomic<double> delay{0};
     atomic<double> lastSignal{0};
@@ -47,19 +50,22 @@ struct ASBus {
     const U64 size;
     unique_ptr<atomic<U64>[]> ring;
     vector<Room> rooms;
+    // Only control code waits. A capture callback that collides with a swap skips that block.
+    atomic_flag writing=ATOMIC_FLAG_INIT;
+    atomic<bool> held{false};
+    void edit() { while(writing.test_and_set(memory_order_acquire)) this_thread::yield(); }
+    void done() { writing.clear(memory_order_release); }
     atomic<U64> seq{0}, written{0}, stamp{0};
     atomic<float> level{0};
     atomic<bool> calibration{false}, useDelay{false};
     atomic<int> test{-1}, repeats{0};
     atomic<double> start{0};
-    ASBus(double sr, unsigned n): rate(sr), size(U64(sr*3)), ring(new atomic<U64>[size]{}), rooms(n) {
-        for (U64 i=0; i<size; ++i) ring[i].store(0,memory_order_relaxed);
-    }
-    Stereo read(double pos, U64 end) const {
-        if (!(pos>=0 && pos+1<end && pos+size>end+2)) return {};
+    ASBus(double sr, unsigned n): rate(sr), size(U64(sr*3)), ring(new atomic<U64>[size*n]{}), rooms(n) {}
+    Stereo read(double pos, U64 end, unsigned index=0, U64 floor=0) const {
+        if (!(pos>=floor && pos+1<end && pos+size>end+2)) return {};
         U64 i=U64(pos);
-        return blend(unpack(ring[i%size].load(memory_order_relaxed)),
-                     unpack(ring[(i+1)%size].load(memory_order_relaxed)),float(pos-i));
+        return blend(unpack(ring[index*size+i%size].load(memory_order_relaxed)),
+                     unpack(ring[index*size+(i+1)%size].load(memory_order_relaxed)),float(pos-i));
     }
 };
 ASBus *ASCreate(double rate, uint32_t rooms) {
@@ -67,8 +73,22 @@ ASBus *ASCreate(double rate, uint32_t rooms) {
     return new ASBus(rate,rooms);
 }
 void ASDestroy(ASBus *b) { delete b; }
-// Called only with all render clients stopped. The tap keeps writing to the stereo ring.
-void ASResize(ASBus *b, unsigned rooms) { vector<Room>(rooms).swap(b->rooms); }
+// The output callbacks are stopped first. Allocate and release off the audio thread.
+void ASResize(ASBus *b, unsigned rooms) {
+    vector<Room> next(rooms);
+    auto rings=make_unique<atomic<U64>[]>(rooms*b->size);
+    b->edit();
+    b->held=true;
+    b->rooms.swap(next);
+    b->ring.swap(rings);
+    b->done();
+}
+void ASHold(ASBus *b) {
+    b->edit();
+    b->held=true;
+    for (auto &room:b->rooms) room.floor=b->written.load();
+    b->done();
+}
 double ASLastSignal(ASBus *b, unsigned i) {
     return i < b->rooms.size() ? b->rooms[i].lastSignal.load():0;
 }
@@ -141,10 +161,12 @@ struct Stream {
 struct Stem {
     atomic<float> target{1};
     float gain=1, goal=1;
+    Stereo sample{};
     Lane l,r;
 };
 struct ASRoute: Stream {
     vector<Stem> stems;
+    vector<uint8_t> matrix;
     atomic<bool> waiting{false};
     ASBus &bus;
     double rate, cursor=0;
@@ -169,6 +191,10 @@ struct ASRoute: Stream {
             if (!frames.load(memory_order_relaxed)) stem.gain=stem.goal;
         }
         if (waiting.load()) { frames.fetch_add(l.frames); return; }
+        if (bus.writing.test_and_set(memory_order_acquire)) return;
+        const bool silent=bus.held.load();
+        const unsigned stride=unsigned(stems.size())+1;
+        const bool routed=matrix.size()==stride*bus.rooms.size();
         const float slew=1.f/float(rate*.008);
         U64 end=bus.written.load(memory_order_relaxed);
         float peak=0;
@@ -178,13 +204,22 @@ struct ASRoute: Stream {
             for (auto &stem:stems) {
                 stem.gain+=clamp(stem.goal-stem.gain,-slew,slew);
                 float left=stem.l.get(i), right=stem.r.get(i);
-                if (isfinite(left) && isfinite(right)) {
-                    s.l+=left*stem.gain;
-                    s.r+=right*stem.gain;
-                }
+                stem.sample=isfinite(left) && isfinite(right)?Stereo{left*stem.gain,right*stem.gain}:Stereo{};
             }
-            peak=max(peak,max(abs(s.l),abs(s.r)));
-            bus.ring[end++%bus.size].store(pack(s),memory_order_relaxed);
+            for (unsigned j=0;j<bus.rooms.size();++j) {
+                Stereo mix{};
+                if (!silent && (routed || matrix.empty())) {
+                    const auto *row=routed?matrix.data()+j*stride:nullptr;
+                    if (!row || row[0]) mix=s;
+                    for (unsigned k=0;k<stems.size();++k) if (!row || row[k+1]) {
+                        mix.l+=stems[k].sample.l;
+                        mix.r+=stems[k].sample.r;
+                    }
+                }
+                peak=max(peak,max(abs(mix.l),abs(mix.r)));
+                bus.ring[j*bus.size+end%bus.size].store(pack(mix),memory_order_relaxed);
+            }
+            ++end;
         }
         bus.seq.fetch_add(1);
         bus.stamp=host;
@@ -192,6 +227,7 @@ struct ASRoute: Stream {
         bus.seq.fetch_add(1);
         bus.level=max(peak, bus.level.load()*.90f);
         frames.fetch_add(l.frames,memory_order_relaxed);
+        bus.done();
     }
     void output(AudioBufferList *out, double now) {
         // Silence unused HDMI/USB channels and any invalidated jack route, including test tones.
@@ -232,6 +268,12 @@ struct ASRoute: Stream {
             Lane l=lane(out,channel+leftIndex), r=widths[j]>1 ? lane(out,channel+rightIndex):Lane{};
             channel+=widths[j];
             if (!l.frames || (widths[j]>1 && !r.frames)) return;
+            const U64 floor=room.floor.load();
+            if (room.observedFloor!=floor) {
+                room.tone.flush();
+                room.observedFloor=floor;
+                room.lastSignal=0;
+            }
             const float gain=room.level.load();
             bool effects=!measuring && room.tone.begin(rate);
             const double delay=room.delay.load();
@@ -243,8 +285,8 @@ struct ASRoute: Stream {
                 Stereo s{};
                 if (locked && !measuring) {
                     double pos=cursor+i*step;
-                    s=bus.read(pos-room.current*bus.rate,end);
-                    if (room.fade<1) s=blend(s,bus.read(pos-room.next*bus.rate,end),room.fade);
+                    s=bus.read(pos-room.current*bus.rate,end,index,floor);
+                    if (room.fade<1) s=blend(s,bus.read(pos-room.next*bus.rate,end,index,floor),room.fade);
                 }
                 if (room.fade<1 && (room.fade+=slew)>=1) room.current=room.next;
                 s.l*=room.gain; s.r*=room.gain;
@@ -252,7 +294,7 @@ struct ASRoute: Stream {
                 if (room.gain==0) s={};
                 if (int(index)==ping || ping==-2) {
                     double t=now+i/rate-when-(delayed?delay:0);
-                    int k=int(floor(t/1.70));
+                    int k=int(std::floor(t/1.70));
                     if (k>=0 && k<times) {
                         float v=chirp(t-k*1.70)*.32f*room.gain;
                         s.l+=v; s.r+=v;
@@ -288,7 +330,29 @@ void ASPrepareInput(ASRoute *r,unsigned count,bool waiting) {
 void ASAppGain(ASRoute *r,unsigned index,float gain) {
     if (index<r->stems.size()) r->stems[index].target=isfinite(gain)?clamp(gain,0.f,1.f):0;
 }
-void ASActivateInput(ASRoute *r) { r->waiting=false; }
+void ASRouting(ASRoute *r,unsigned rooms,const uint8_t *matrix) {
+    if (!rooms || !matrix) return;
+    const size_t stride=r->stems.size()+1;
+    vector<uint8_t> next(matrix,matrix+rooms*stride);
+    auto &b=r->bus;
+    b.edit();
+    if (!r->waiting && rooms==b.rooms.size()) {
+        for (unsigned i=0;i<rooms;++i) {
+            if (r->matrix.size()!=next.size() ||
+                memcmp(next.data()+i*stride,r->matrix.data()+i*stride,stride)!=0)
+                b.rooms[i].floor=b.written.load();
+        }
+        b.held=false;
+    }
+    r->matrix.swap(next);
+    b.done();
+}
+void ASActivateInput(ASRoute *r) {
+    r->bus.edit();
+    r->bus.held=false;
+    r->waiting=false;
+    r->bus.done();
+}
 ASRoute *ASOutput(ASBus *b, double rate, unsigned first, unsigned n, const unsigned *widths) {
     if (!n || first+n>b->rooms.size() || !(rate>=8000 && rate<=192000)) return nullptr;
     for (unsigned i=0;i<n;++i) if (!widths[i]) return nullptr;

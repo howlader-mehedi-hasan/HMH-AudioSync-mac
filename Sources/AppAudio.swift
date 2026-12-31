@@ -4,6 +4,14 @@ import CoreAudio
 struct AppLevel: Codable, Equatable {
     var volume = 1.0
     var muted = false
+    // nil follows the default group. An empty explicit set deliberately sends nowhere.
+    var outputs: Set<String>?
+    var name: String?
+    mutating func select(_ uid: String) {
+        var set=outputs ?? []
+        if !set.insert(uid).inserted { set.remove(uid) }
+        outputs=set
+    }
     var gain: Float { muted ? 0 : Float(min(1,max(0,volume))) }
 }
 
@@ -51,18 +59,39 @@ struct AudioApp: Identifiable, Equatable {
     }
 }
 
+struct InputMix: Equatable {
+    let defaults: Set<String>
+    let levels: [String:AppLevel]
+    var guarded: Bool { levels.values.contains { $0.outputs != nil } }
+}
+
 struct AppPlan: Equatable {
+    let guarded: Bool
     struct Stem: Equatable {
         let id: String
         let processes: [AudioObjectID]
     }
     var stems: [Stem] = []
     init(_ apps: [AudioApp] = [], levels: [String:AppLevel] = [:]) {
+        guarded = levels.values.contains { $0.outputs != nil }
         var assigned = Set<AudioObjectID>()
-        for app in apps where (levels[app.id]?.gain ?? 1) != 1 {
+        for app in apps where guarded || (levels[app.id]?.gain ?? 1) != 1 {
             let processes = app.processes.filter { assigned.insert($0).inserted }
             if !processes.isEmpty { stems.append(Stem(id:app.id,processes:processes)) }
         }
+    }
+    // Row per physical endpoint, column zero is the residual global stream.
+    // A guarded mix never forwards residual audio, even before a new process is identified.
+    func matrix(_ mix: InputMix, devices: [Endpoint]) -> [UInt8] {
+        var table=[UInt8]()
+        for d in devices {
+            table.append(!guarded && !mix.guarded && mix.defaults.contains(d.uid) ? 1 : 0)
+            for stem in stems {
+                let outputs=mix.levels[stem.id]?.outputs ?? mix.defaults
+                table.append(outputs.contains(d.uid) ? 1 : 0)
+            }
+        }
+        return table
     }
     func exclusions(_ own: AudioObjectID) -> [AudioObjectID] { [own]+stems.flatMap(\.processes) }
 }
@@ -72,6 +101,8 @@ final class Tap {
     private var ids = [AudioObjectID]()
     private var source: PrivateDevice?
     private var input: OpaquePointer?
+    private var installed: [UInt8]?
+    func invalidateLayout() { installed=nil }
     let plan: AppPlan
     private(set) var rate = 0.0
     var ready: Bool { input.map { ASFrames($0) > 0 } ?? false }
@@ -111,16 +142,22 @@ final class Tap {
             }
         }
     }
-    func start(_ bus: OpaquePointer, levels: [String:AppLevel], waiting: Bool) throws {
+    func start(_ bus: OpaquePointer, mix: InputMix, devices: [Endpoint], waiting: Bool) throws {
         guard let source, let route = ASInput(bus) else { throw AudioFailure("Cannot open capture.") }
         input = route
         ASPrepareInput(route,UInt32(plan.stems.count),waiting)
-        update(levels)
+        update(mix,devices:devices)
         try requireAudio(ASStart(route,source.id),"Start system audio. Check System Audio Recording permission")
     }
-    func update(_ levels: [String:AppLevel]) {
+    func update(_ mix: InputMix, devices: [Endpoint]) {
         guard let input else { return }
-        for (i,stem) in plan.stems.enumerated() { ASAppGain(input,UInt32(i),levels[stem.id]?.gain ?? 1) }
+        for (i,stem) in plan.stems.enumerated() { ASAppGain(input,UInt32(i),mix.levels[stem.id]?.gain ?? 1) }
+        let table=plan.matrix(mix,devices:devices)
+        // App slider changes touch only atomic gains. Routing edits publish a new matrix.
+        if installed != table {
+            ASRouting(input,UInt32(devices.count),table)
+            installed=table
+        }
     }
     func activate() { if let input { ASActivateInput(input) } }
     func stop() { if let input { ASClose(input) }; input=nil }

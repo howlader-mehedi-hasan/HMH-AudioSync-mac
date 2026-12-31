@@ -101,6 +101,12 @@ struct ToneDSP {
         on=enabled;
         revision.fetch_add(1);
     }
+    void flush() {
+        field.clear();
+        for (auto &z:bank.state) z={};
+        for (auto &z:previous.state) z={};
+        limit=1;
+    }
     bool begin(double rate) {
         unsigned v=revision.load();
         if (v!=seen && !(v&1) && fade>=1) {

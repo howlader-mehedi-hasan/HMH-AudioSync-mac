@@ -67,10 +67,20 @@ struct Mix: Codable, Equatable {
     var levels: [String:AppLevel] { apps ?? [:] }
     mutating func setApp(_ key: String, _ level: AppLevel) {
         var values = levels
-        values[key] = level == AppLevel() ? nil : level
+        values[key] = level.outputs == nil && level.volume == 1 && !level.muted ? nil : level
         apps = values
     }
 
+    var explicitIDs: Set<String> { levels.values.reduce(into:Set<String>()) { $0.formUnion($1.outputs ?? []) } }
+    var defaultIDs: Set<String> { Set(rooms.filter(\.selected).map(\.id)) }
+    var inputMix: InputMix { InputMix(defaults:defaultIDs,levels:levels) }
+    var hasRoutes: Bool { levels.values.contains { $0.outputs != nil } }
+    func appRows(_ live: [AudioApp]) -> [AudioApp] {
+        live + levels.keys.sorted().compactMap { key in
+            guard !live.contains(where:{ $0.id == key }) else { return nil }
+            return AudioApp(id:key,name:levels[key]?.name ?? key,processes:[])
+        }
+    }
     mutating func discover(_ devices: [Endpoint]) {
         for d in devices where d.speaker {
             if let index = rooms.firstIndex(where: { $0.id == d.uid }) {
@@ -84,7 +94,8 @@ struct Mix: Codable, Equatable {
         }
     }
     func active(_ devices: [Endpoint]) -> [Endpoint] {
-        rooms.filter(\.selected).compactMap { room in devices.first { room.matches($0) } }
+        let used=defaultIDs.union(explicitIDs)
+        return rooms.filter { used.contains($0.id) }.compactMap { room in devices.first { room.matches($0) } }
     }
     func gain(_ room: Room) -> Double {
         muted || room.muted ? 0 : min(1,max(0,master))*min(1,max(0,room.volume))

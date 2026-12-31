@@ -32,7 +32,7 @@ extension Engine: Playback {
     private let defaults: UserDefaults?
     private let observe: Bool
     private let inventory: () -> [Endpoint]
-    private let openPlayback: ([Endpoint], Bool, AppPlan, [String:AppLevel]) throws -> Playback
+    private let openPlayback: ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback
     private var parked: Playback?
     @Published var mix: Mix {
         didSet {
@@ -41,9 +41,11 @@ extension Engine: Playback {
                 defaults?.set(data,forKey:"AudioSync.mix")
             }
             updateLevels(previousMix:oldValue)
-            if mix.apps != oldValue.apps { syncApps() }
-            if mix.rooms.filter(\.selected).map(\.id) != oldValue.rooms.filter(\.selected).map(\.id) {
-                if requested { rebuild() }
+            if mix.inputMix != oldValue.inputMix {
+                syncApps()
+                if requested && (active != oldValue.active(devices) || (active.isEmpty && mix.hasRoutes != oldValue.hasRoutes)) {
+                    rebuild()
+                }
             }
         }
     }
@@ -67,7 +69,7 @@ extension Engine: Playback {
     }
     private func syncApps() {
         guard let e=engine as? Engine else { return }
-        e.updateApps(mix.levels)
+        e.updateApps(mix.inputMix)
         let plan = AppPlan(apps,levels:mix.levels)
         guard plan != preparing else { return }
         cancelApps()
@@ -80,11 +82,11 @@ extension Engine: Playback {
                 let candidate = try await Task.detached { try Tap(plan) }.value
                 try Task.checkCancellation()
                 guard engine === e else { return }
-                try await e.install(candidate,levels:mix.levels)
+                try await e.install(candidate,mix:mix.inputMix)
                 appMessage=nil
             } catch {
                 guard !Task.isCancelled else { return }
-                appMessage="App mix unchanged. Retry with Re-Sync. " + error.localizedDescription
+                appMessage="Could not update app channels. Check outputs and retry Re-Sync. " + error.localizedDescription
             }
             preparing=nil
         }
@@ -125,6 +127,7 @@ extension Engine: Playback {
     private var stableTicks = 0
 
     var active: [Endpoint] { mix.active(devices) }
+    private var holdOnLoss: Bool { mix.hasRoutes || wiredSelected }
     private var wiredSelected: Bool { mix.rooms.contains { $0.selected && $0.kind == .wired } }
     var microphones: [Endpoint] { devices.filter(\.mic) }
     var mic: Endpoint? {
@@ -143,7 +146,7 @@ extension Engine: Playback {
 
     init(defaults: UserDefaults? = .standard, inventory: @escaping () -> [Endpoint] = HAL.devices,
          observe: Bool = true,
-         openPlayback: @escaping ([Endpoint], Bool, AppPlan, [String:AppLevel]) throws -> Playback = { try Engine($0,separate:$1,plan:$2,levels:$3) }) {
+         openPlayback: @escaping ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback = { try Engine($0,separate:$1,plan:$2,mix:$3) }) {
         self.observe=observe
         self.defaults=defaults
         self.inventory=inventory
@@ -207,10 +210,20 @@ extension Engine: Playback {
             if retries < 1 {
                 retries += 1
                 notice = "Audio interrupted. Retrying with independent outputs."
-                rebuild(separate:true,replaceTap:inputStopped)
+                rebuild(separate:true,replaceTap:inputStopped && !holdOnLoss)
             } else {
-                stop()
-                error = "No steady audio stream. Check output connections and System Audio Recording permission, then start again."
+                if holdOnLoss {
+                    cancelApps()
+                    endWizard()
+                    e.park()
+                    parked=e
+                    engine=nil
+                    sending=[]
+                    error="Stream interrupted. Check outputs and retry Re-Sync."
+                } else {
+                    stop()
+                    error = "No steady audio stream. Check output connections and System Audio Recording permission, then start again."
+                }
             }
             return
         }
@@ -224,7 +237,7 @@ extension Engine: Playback {
     }
     func toggle() {
         if requested { stop(); return }
-        guard !active.isEmpty else { return }
+        guard !active.isEmpty || mix.hasRoutes else { return }
         notice=nil
         retries=0
         refreshApps()
@@ -255,18 +268,18 @@ extension Engine: Playback {
         sending=[]
         let list = active
         guard requested && !sleeping else { current?.close(); return }
-        guard !list.isEmpty else {
+        if list.isEmpty && (current != nil || !holdOnLoss) {
             // Releasing the muted tap on unplug could expose playback on Mac speakers.
-            if let current, wiredSelected {
+            if let current, holdOnLoss {
                 current.park()
                 parked=current
-                notice="Headphones disconnected. Audio held until an output returns or you stop sync."
+                notice="Audio held. Connect a saved output or edit app routes."
             } else { current?.close() }
             return
         }
         busy=true
         let openPlayback = self.openPlayback
-        let levels=mix.levels, plan=AppPlan(apps,levels:mix.levels)
+        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.levels)
         let previousTask = pending
         pending = Task {
             await previousTask?.value
@@ -279,9 +292,16 @@ extension Engine: Playback {
                         return current
                     }
                     current?.close()
-                    return try openPlayback(list,separate,plan,levels)
+                    return try openPlayback(list,separate,plan,inputMix)
                 }.value
                 guard !Task.isCancelled else { newEngine.close(); return }
+                if list.isEmpty {
+                    newEngine.park()
+                    parked=newEngine
+                    busy=false
+                    notice="Audio held. Connect a saved output or edit app routes."
+                    return
+                }
                 baselineOutput=outputID
                 engine=newEngine
                 updateLevels()
@@ -293,7 +313,7 @@ extension Engine: Playback {
                 busy=false
                 // An unplug during the async reconnect can invalidate its device snapshot.
                 // Keep the existing tap muted while we re-read the available outputs.
-                if let current, !replaceTap, wiredSelected {
+                if let current, !replaceTap, holdOnLoss {
                     current.park()
                     parked=current
                     self.error="Audio held. Check the output and retry Re-Sync. \(error.localizedDescription)"
