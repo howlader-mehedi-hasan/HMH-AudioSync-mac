@@ -4,6 +4,7 @@ import SwiftUI
 // The status item and the two SwiftUI presenters share the same menu and actions.
 enum MixerCommand: String, CaseIterable {
     case window = "Open Mixer Window"
+    case monitor = "Input Monitor"
     case login = "Open at Login"
     case sound = "Mac Sound Settings…"
     case bluetooth = "Bluetooth Settings…"
@@ -40,6 +41,10 @@ enum MixerCommand: String, CaseIterable {
         hotkeys.start(app)
         item=NSStatusBar.system.statusItem(withLength:NSStatusItem.squareLength)
         item.button?.image=NSImage(systemSymbolName:"waveform.circle",accessibilityDescription:"HMH AudioSync")
+        app.monitorStatusChanged={ [weak self] on in
+            self?.item.button?.image=NSImage(systemSymbolName:on ? "mic.circle.fill":"waveform.circle",
+                accessibilityDescription:on ? "HMH AudioSync · Input Monitor on":"HMH AudioSync")
+        }
         item.button?.toolTip="HMH AudioSync · Click for mixer · Right-click for settings"
         item.button?.target=self
         item.button?.action=#selector(toggle)
@@ -86,11 +91,19 @@ enum MixerCommand: String, CaseIterable {
         if window != nil { show() }
         return true
     }
-    func applicationWillTerminate(_ notification: Notification) { hotkeys.stop(); app?.stop() }
+    func applicationWillTerminate(_ notification: Notification) { hotkeys.stop(); app?.stop(); app?.sharePhones(false) }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     private func performCommand(_ command: MixerCommand) {
         switch command {
         case .window: show()
+        case .monitor:
+            if app.monitorEnabled { app.stopMonitor() }
+            else if app.chosenInput != nil && !app.checkedOutputs.isEmpty && app.editable && app.solo == nil {
+                app.setMonitor(true)
+            } else {
+                app.tab="Outputs"
+                if !tray.isShown { show() }
+            }
         case .login:
             app.setLogin(!app.loginRequested)
             if app.loginStatus == .requiresApproval || app.loginError != nil {
@@ -124,6 +137,7 @@ enum MixerCommand: String, CaseIterable {
             let entry=menu.addItem(withTitle:command.rawValue,action:#selector(selectCommand(_:)),
                                    keyEquivalent:command == .quit ? "q":"")
             entry.target=self
+            if command == .monitor { entry.state=app.monitorEnabled ? .on:.off }
             if command == .login {
                 entry.state=app.loginStatus == .requiresApproval ? .mixed : (app.loginRequested ? .on:.off)
             }

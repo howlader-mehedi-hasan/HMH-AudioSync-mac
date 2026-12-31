@@ -1,6 +1,35 @@
 import SwiftUI
 import ServiceManagement
 
+struct PhonesControl: View {
+    @ObservedObject var app:Controller
+    var body:some View {
+        VStack(alignment:.leading,spacing:6) {
+            Toggle("Android · HMH Audio Receive",isOn:Binding(get:{app.phoneServer != nil},set:{
+                app.revealCode=$0
+                app.sharePhones($0)
+            })).toggleStyle(.checkbox).font(.headline)
+            if let server=app.phoneServer {
+                Text(app.phoneState).textSelection(.enabled)
+                HStack {
+                    Button(app.revealCode ? "Hide code":"Show code") { app.revealCode.toggle() }
+                    Text("Connected · "+String(app.phones.count)).foregroundStyle(.secondary)
+                }
+                if app.revealCode { Text(server.displayCode).font(.system(.callout,design:.monospaced).bold()).textSelection(.enabled) }
+                ForEach(app.phones) { phone in
+                    Label(app.title(phone.uid),systemImage:"iphone").lineLimit(1)
+                }
+                Text("একই Wi-Fi-তে ফোনে Find Mac চাপুন। কোড লিখে Connect করুন। তারপর Outputs-এ ফোনে টিক দিয়ে Start Sync চাপুন।")
+                Text("কোড গোপন রাখুন। সার্ভার বন্ধ করলে কোড বদলাবে। টিক দেওয়া ফোনে Input Monitor-এর শব্দও যাবে।").foregroundStyle(.orange)
+                Button("Go to Outputs") { app.tab="Outputs" }
+            } else {
+                if !app.phoneState.isEmpty { Text(app.phoneState).foregroundStyle(.orange) }
+                Text("নিজের Wi-Fi-তে Android ফোনকে আলাদা স্পিকার হিসেবে যোগ করুন।").foregroundStyle(.secondary)
+            }
+        }.font(.callout).fixedSize(horizontal:false,vertical:true)
+    }
+}
+
 struct LoginControl: View {
     @ObservedObject var app: Controller
     var body: some View {
@@ -283,5 +312,61 @@ struct SyncCheck: View {
             Button("Auto Calibrate") { app.beginWizard() }
                 .disabled(!app.editable || app.engine == nil || app.active.count<2 || app.solo != nil)
         }
+    }
+}
+
+struct InputMonitorControls: View {
+    @ObservedObject var app:Controller
+    private var shortcut: some View {
+        Toggle("Input Monitor",isOn:Binding(get:{ app.monitorEnabled },set:app.setMonitor))
+            .toggleStyle(.checkbox).fixedSize()
+            .disabled(!app.monitorEnabled && (!app.editable || app.chosenInput == nil || app.checkedOutputs.isEmpty))
+            .help("Play input through checked outputs. Lower Master first to avoid feedback.")
+    }
+    var body: some View {
+        VStack(alignment:.leading,spacing:5) {
+            HStack(spacing:6) {
+                shortcut
+                Picker("Input",selection:Binding(get:{ app.monitorUID },set:app.selectInput)) {
+                    Text("Choose input…").tag("")
+                    if !app.monitorUID.isEmpty && app.chosenInput == nil { Text("Offline").tag(app.monitorUID) }
+                    ForEach(app.monitorInputs,id:\.hardwareUID) { input in
+                        Text(input.name).tag(input.hardwareUID)
+                    }
+                }.labelsHidden().accessibilityLabel("Input device")
+                    .help(app.chosenInput?.name ?? "Select an audio input")
+            }
+            if app.monitorEnabled {
+                HStack(spacing:6) {
+                    Image(systemName:"mic.fill").foregroundStyle(.orange)
+                    Text(app.monitorReady ? "Live":"Opening…").font(.caption)
+                    ProgressView(value:Double(min(1,max(0,app.monitorPeak))))
+                        .accessibilityLabel("Input level").frame(maxWidth:90)
+                    Spacer(minLength:0)
+                    Text("→ "+app.checkedOutputs.map { app.title($0.uid) }.joined(separator:", "))
+                        .lineLimit(1).font(.caption).help(app.checkedOutputs.map { app.title($0.uid) }.joined(separator:", "))
+                }
+                HStack(spacing:6) {
+                    Text("Gain")
+                    Slider(value:$app.monitorDB,in:-30...12,step:1) { Text("Monitor gain") }
+                        .labelsHidden().disabled(!app.monitorReady)
+                    Text(String(format:"%+.0f dB",app.monitorDB)).monospacedDigit().frame(width:54)
+                    Button("Off") { app.stopMonitor() }.tint(.red)
+                }.font(.callout)
+            } else if app.chosenInput != nil && app.monitorMessage == nil {
+                Text(app.checkedOutputs.isEmpty ? "Outputs থেকে স্পিকার বাছুন।" :
+                     app.checkedOutputs.contains(where:{$0.phone != nil || $0.kind == .virtual}) ? "সতর্কতা · মাইক ফোন বা ভার্চুয়াল আউটপুটেও যাবে।" :
+                     "শিস এড়াতে Master কমিয়ে হেডফোন ব্যবহার করুন।")
+                    .font(.caption).foregroundStyle(.secondary)
+            }
+            if let text=app.monitorMessage {
+                HStack {
+                    Text(text).font(.caption).foregroundStyle(.orange).lineLimit(3).help(text)
+                    Spacer()
+                    Button("×") { app.monitorMessage=nil }.accessibilityLabel("Dismiss monitor message")
+                }
+            }
+        }.controlSize(.small).padding(6)
+            .background(Color.accentColor.opacity(app.monitorEnabled ? 0.14:0.05),in:RoundedRectangle(cornerRadius:8))
     }
 }

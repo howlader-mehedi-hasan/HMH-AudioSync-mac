@@ -21,6 +21,7 @@ enum OutputKind: String, Codable {
     case airPlay = "AirPlay"
     case virtual = "Virtual"
     case aggregate = "Group"
+    case phone = "Android"
     case other = "Audio"
 }
 
@@ -55,6 +56,7 @@ struct Endpoint: Equatable, Identifiable {
     var stereo: [UInt32] = []
     var hidden=false
     var members=[String]()
+    var phone:PhonePeer?
     init(uid:String,object:AudioObjectID,name:String,transport:UInt32,inputs:Int,outputs:Int,rate:Double,latency:Double,
          jack:JackState=JackState(),stereo:[UInt32]=[],hidden:Bool=false,members:[String]=[]) {
         hardwareUID=uid; self.object=object; self.name=name; self.transport=transport
@@ -67,6 +69,7 @@ struct Endpoint: Equatable, Identifiable {
     var id: String { uid }
     var kind: OutputKind? {
         guard outputs > 0, !hidden, !hardwareUID.hasPrefix("site.howlader.AudioSync.") else { return nil }
+        if phone != nil { return .phone }
         switch transport {
         case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
         case kAudioDeviceTransportTypeHDMI: return .hdmi
@@ -85,7 +88,7 @@ struct Endpoint: Equatable, Identifiable {
         }
     }
     var speaker: Bool { kind != nil }
-    var independentOnly: Bool { [.builtIn,.wired,.virtual,.aggregate,.airPlay,.other].contains(kind) }
+    var independentOnly: Bool { [.builtIn,.wired,.virtual,.aggregate,.airPlay,.phone,.other].contains(kind) }
     var listed: Bool {
         !hidden && outputs>0 && (!hardwareUID.hasPrefix("site.howlader.AudioSync.") ||
             hardwareUID==SystemOutput.uid || hardwareUID==SystemOutput.nativeUID)
@@ -104,6 +107,22 @@ struct Endpoint: Equatable, Identifiable {
         guard stereo.count == 2, stereo[0] != stereo[1],
               stereo.allSatisfy({ $0 > 0 && $0 <= outputs }) else { return [0, outputs == 1 ? 0 : 1] }
         return stereo.map { $0 - 1 }
+    }
+    var monitorInput: Bool {
+        inputs > 0 && !hidden && !hardwareUID.hasPrefix("site.howlader.AudioSync.") &&
+            !members.contains(where:{ $0.hasPrefix("site.howlader.AudioSync.") }) &&
+            (8000...192000).contains(rate)
+    }
+    func canMonitor(to outputs:[Endpoint]) -> Bool {
+        guard monitorInput, !outputs.isEmpty, !Endpoint.overlaps(outputs) else { return false }
+        let inputIDs=Set([hardwareUID]+members)
+        return outputs.allSatisfy { d in
+            guard d.speaker else { return false }
+            // Duplex hardware can share a UID. Loopback devices and groups must not feed themselves.
+            if d.hardwareUID == hardwareUID && transport != kAudioDeviceTransportTypeVirtual &&
+                transport != kAudioDeviceTransportTypeAggregate && d.members.isEmpty { return true }
+            return inputIDs.isDisjoint(with:[d.hardwareUID]+d.members)
+        }
     }
     var mic: Bool {
         inputs > 0 && [kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeBuiltIn].contains(transport)

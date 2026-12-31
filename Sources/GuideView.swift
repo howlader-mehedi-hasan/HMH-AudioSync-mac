@@ -14,7 +14,17 @@ private struct Lesson {
         Lesson(title:"Start Sync ও অনুমতি",icon:"play.circle",lines:[
             "Start Sync চাপুন। macOS অনুমতি চাইলে Allow দিন। এরপর Sync active লেখা দেখুন।",
             "অনুমতি না পেলে … → System Audio Permission… খুলুন। Privacy & Security → Screen & System Audio Recording অথবা System Audio Recording-এ HMH AudioSync চালু করুন।",
-            "প্রয়োজনে Quit HMH AudioSync দিয়ে বন্ধ করে আবার খুলুন এবং Start Sync চাপুন। Microphone অনুমতি শুধু Auto Calibrate-এর জন্য।"
+            "প্রয়োজনে Quit HMH AudioSync দিয়ে বন্ধ করে আবার খুলুন এবং Start Sync চাপুন। Input Monitor ও Auto Calibrate-এর জন্য Microphone অনুমতি লাগে।"
+        ],tab:"Outputs"),
+        Lesson(title:"ফোনকে স্পিকার করুন",icon:"iphone",lines:[
+            "Mac → Android · HMH Audio Receive চালু করুন। Local Network অনুমতি চাইলে দিন। একই ব্যক্তিগত Wi-Fi-তে ফোনে HMH Audio Receive খুলুন।",
+            "Find Mac চাপুন বা Mac-এ দেখানো IP লিখুন। নাম ও গোপন কোড দিয়ে Connect চাপুন। প্রতিটি ফোনে একই ধাপ করুন। কোড অন্য কাউকে দেবেন না।",
+            "Outputs-এ ফোনে টিক দিয়ে Start Sync চাপুন। Apps থেকেও আলাদা ফোন বাছা যায়। বন্ধ করতে ফোনে Disconnect করুন। সার্ভার বন্ধ বা Mac স্লিপ হলে পরেরবার নতুন কোড লাগবে।"
+        ],tab:"Mac"),
+        Lesson(title:"ইনপুটের শব্দ সরাসরি শুনুন",icon:"mic",lines:[
+            "আগে Master কমিয়ে হেডফোন ব্যবহার করুন। Outputs-এ টিক দেওয়া সব ফোন ও স্পিকারে মাইকের শব্দ যাবে। মাইক স্পিকারের কাছে রাখলে তীব্র শিস উঠতে পারে।",
+            "Choose input… থেকে ডিভাইস বেছে Input Monitor-এ টিক দিন। Microphone অনুমতি দিন। শুধু ইনপুট শুনতে Start Sync দরকার নেই। Live হলে ধীরে Gain বাড়ান।",
+            "শিস উঠলে সঙ্গে সঙ্গে Off চাপুন। মেনুবারের আইকনে রাইট-ক্লিক করেও Input Monitor বন্ধ করা যায়। ইনপুট বা গ্রুপ বদলালে আবার টিক দিতে হবে।"
         ],tab:"Outputs"),
         Lesson(title:"Mac-এর Sound Output",icon:"desktopcomputer",lines:[
             "Mac ট্যাবে Native driver available দেখলে সিস্টেম ভলিউম সমর্থিত ড্রাইভার শনাক্ত হয়েছে। পুরোনো BlackHole আউটপুটে শুধু অ্যাপের মাস্টার কাজ করে।",

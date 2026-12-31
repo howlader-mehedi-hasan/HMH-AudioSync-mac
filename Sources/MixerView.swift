@@ -78,7 +78,7 @@ private struct RoomRow: View {
                     Button { app.expandedRoom=room.id } label: {
                         Text(room.title).lineLimit(1).minimumScaleFactor(0.8).font(.system(size:13,weight:.semibold))
                     }.buttonStyle(.plain).help(room.title+" · "+rowLabel)
-                    if endpoint?.object == app.macDefault { Image(systemName:"desktopcomputer").foregroundStyle(sea).help("Mac default") }
+                    if endpoint?.phone == nil && endpoint?.object == app.macDefault { Image(systemName:"desktopcomputer").foregroundStyle(sea).help("Mac default") }
                     if endpoint == nil {
                         Text("Offline").font(.caption).foregroundStyle(.secondary)
                     } else if !used {
@@ -118,7 +118,7 @@ private struct RoomRow: View {
                     if tray { Image(systemName:app.testing==room.id ? "waveform":"play.fill") }
                     else { Label(app.testing==room.id ? "Playing":"Test",systemImage:"waveform") }
                 }.buttonStyle(.bordered).controlSize(.small)
-                    .disabled(endpoint==nil || app.busy || app.testing != nil || app.solo != nil)
+                    .disabled(endpoint==nil || app.busy || app.testing != nil || app.solo != nil || app.monitorEnabled)
                     .help("Test "+room.title).accessibilityLabel("Test "+room.title)
                 SmallButton(expanded ? "chevron.up":"slider.horizontal.3","Adjust "+room.title) {
                     withAnimation(.easeInOut(duration:0.14)) { app.expandedRoom = expanded ? nil : room.id }
@@ -308,7 +308,9 @@ struct MixerView: View {
         Menu {
             ForEach(MixerCommand.allCases,id:\.self) { action in
                 if action.startsSection { Divider() }
-                if action == .login {
+                if action == .monitor {
+                    Toggle(action.rawValue,isOn:Binding(get:{ app.monitorEnabled },set:{ _ in command(.monitor) }))
+                } else if action == .login {
                     Toggle(action.rawValue,isOn:Binding(get:{ app.loginRequested },set:{ _ in command(.login) }))
                 } else if action == .quit {
                     Button(action.rawValue) { command(action) }.keyboardShortcut("q")
@@ -454,7 +456,7 @@ struct MixerView: View {
                     Text(String(format:"System audio  ·  %.1f kHz",e.rate/1000))
                     Spacer()
                     Button("Test together") { e.ping(-2,when:ASClock()+0.20,count:1,delayed:true) }.buttonStyle(.link)
-                        .disabled(app.testing != nil || app.solo != nil)
+                        .disabled(app.testing != nil || app.solo != nil || app.monitorEnabled)
                 }.font(.caption).foregroundStyle(.secondary)
             } else if !compact {
                 Text("Right-click the menu bar waveform for settings.").font(.caption).foregroundStyle(.secondary)
@@ -553,6 +555,11 @@ struct MixerView: View {
             let wide = !compact && bounds.size.width >= 940
             VStack(spacing:compact ? 6:(wide ? 24:12)) {
                 if compact { trayHeader } else { header }
+                if app.monitorEnabled && app.tab != "Outputs" {
+                    Button { app.stopMonitor() } label: {
+                        Label("Input Monitor · Off",systemImage:"mic.slash.fill")
+                    }.tint(.orange).controlSize(.small)
+                }
                 if app.wizard {
                     ScrollView { CalibrationView(app:app) }.frame(maxWidth:760)
                 } else if app.tab=="Scenes" {
@@ -584,6 +591,7 @@ struct MixerView: View {
     }
     private var outputList: some View {
         VStack(spacing:compact ? 4:8) {
+            InputMonitorControls(app:app)
             if app.mix.hasSavedRoutes || !app.mix.locks.isEmpty {
                 Picker("Playback",selection:Binding(get:{ app.mix.allAppsTogether == true },set:{ app.groupMode($0) })) {
                     Text("All apps").tag(true)
@@ -705,6 +713,8 @@ private struct MacOutputView: View {
     var body: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:compact ? 7:13) {
+                PhonesControl(app:app)
+                Divider()
                 LoginControl(app:app)
                 Divider()
                 if !compact { Label("HMH AudioSync",systemImage:"desktopcomputer").font(.title2.bold()) }

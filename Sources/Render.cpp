@@ -52,6 +52,7 @@ struct Room {
 struct ASBus {
     const double rate;
     const U64 size;
+    double queueSeconds=.120;
     unique_ptr<atomic<U64>[]> ring;
     vector<Room> rooms;
     // Only control code waits. A capture callback that collides with a swap skips that block.
@@ -175,6 +176,9 @@ struct ASRoute: Stream {
     atomic<unsigned> badFormat{0};
     vector<uint8_t> matrix;
     bool hasDucking=false;
+    unsigned monitorChannels=0;
+    atomic<float> monitorTarget{0};
+    float monitorGain=0, monitorLimit=1;
     struct Meter { float block=0; atomic<float> peak{0}; };
     vector<Meter> contributions;
     atomic<bool> waiting{false};
@@ -189,7 +193,8 @@ struct ASRoute: Stream {
     bool locked=false;
     ASRoute(ASBus &b,double sr,unsigned begin):bus(b),rate(sr),first(begin) {}
     void capture(const AudioBufferList *in, U64 host) {
-        Lane l=lane(in,0),r=lane(in,1);
+        Lane l=lane(in,0),r=monitorChannels==1 ? l:lane(in,1);
+        if (monitorChannels && invalidated.load()) return;
         if (!l.frames || l.frames!=r.frames) { ++badFormat; return; }
         unsigned channel=2;
         for (auto &stem:stems) {
@@ -206,6 +211,8 @@ struct ASRoute: Stream {
         const unsigned stride=unsigned(stems.size())+1;
         const bool routed=matrix.size()==stride*bus.rooms.size();
         const float slew=1.f/float(rate*.008);
+        const float requested=monitorTarget.load(memory_order_relaxed);
+        const float ramp=1.f/float(rate*.05), recovery=1.f/float(rate*.15);
         const float attack=.75f/float(rate*.018), release=.75f/float(rate*.42);
         for (auto &meter:contributions) meter.block=0;
         U64 end=bus.written.load(memory_order_relaxed);
@@ -214,6 +221,15 @@ struct ASRoute: Stream {
             Stereo s{l.get(i),r.get(i)};
             if (!isfinite(s.l) || !isfinite(s.r)) s={};
             raw=max(raw,max(abs(s.l),abs(s.r)));
+            if (monitorChannels) {
+                // Smooth input gain, link both channels and leave headroom for other playback.
+                monitorGain+=clamp(requested-monitorGain,-ramp,ramp);
+                const float level=max(abs(s.l),abs(s.r))*monitorGain;
+                const float ceiling=level>.8f ? .8f/level : 1.f;
+                monitorLimit=min(ceiling,monitorLimit+recovery);
+                const float scale=monitorGain*monitorLimit;
+                s={s.l*scale,s.r*scale};
+            }
             for (auto &stem:stems) {
                 stem.gain+=clamp(stem.goal-stem.gain,-slew,slew);
                 float left=stem.l.get(i), right=stem.r.get(i);
@@ -284,7 +300,7 @@ struct ASRoute: Stream {
         double step=bus.rate/rate;
         if (!(seq&1) && seq==bus.seq.load() && host) {
             const double age=now-host*secondsPerTick;
-            const double expected=double(end)+(age-.120)*bus.rate;
+            const double expected=double(end)+(age-bus.queueSeconds)*bus.rate;
             const double error=expected-cursor;
             if (age>.4) { locked=false; }
             else if (!locked || abs(error)>bus.rate*.012) {
@@ -361,6 +377,12 @@ struct ASRoute: Stream {
 static OSStatus routeIO(AudioDeviceID,const AudioTimeStamp *now,const AudioBufferList *in,
                         const AudioTimeStamp *,AudioBufferList *out,const AudioTimeStamp *,void *ctx) {
     auto &route=*static_cast<ASRoute*>(ctx);
+    if (route.monitorChannels && out) {
+        for (unsigned i=0;i<out->mNumberBuffers;++i) {
+            auto &b=out->mBuffers[i];
+            if (b.mData) memset(b.mData,0,b.mDataByteSize);
+        }
+    }
     if (route.widths.empty()) route.capture(in,now->mHostTime);
     else route.output(out,now->mHostTime*secondsPerTick);
     return noErr;
@@ -372,6 +394,17 @@ unsigned ASFormatErrors(ASRoute *r) { return r->badFormat.load(); }
 float ASOutputPeak(ASBus *b,unsigned i) { return i<b->rooms.size()?b->rooms[i].rendered.load():0.f; }
 bool ASEffectsActive(ASBus *b,unsigned i) { return i<b->rooms.size() && b->rooms[i].processing.load(); }
 ASRoute *ASInput(ASBus *b) { return new ASRoute(*b,b->rate,0); }
+ASRoute *ASMonitorInput(ASBus *bus,unsigned channels,double bufferSeconds) {
+    if (!bus || !channels || !isfinite(bufferSeconds)) return nullptr;
+    auto r=ASInput(bus);
+    r->monitorChannels=channels;
+    bus->queueSeconds=clamp(bufferSeconds,.025,.25);
+    return r;
+}
+void ASMonitorGain(ASRoute *r,float linear) {
+    if (r && r->monitorChannels)
+        r->monitorTarget.store(isfinite(linear) ? clamp(linear,0.f,4.f):0.f);
+}
 void ASPrepareInput(ASRoute *r,unsigned count,bool waiting) {
     vector<Stem>(count).swap(r->stems);
     r->waiting=waiting;
@@ -424,6 +457,11 @@ ASRoute *ASOutput(ASBus *b, double rate, unsigned first, unsigned n, const unsig
     route->widths.assign(widths,widths+n);
     for (auto width:route->widths) route->pairs.emplace_back(0,width>1?1:0);
     return route;
+}
+void ASRenderPhone(ASRoute *r,float *stereo,unsigned count) {
+    if (!stereo || !count || count>480) return;
+    AudioBufferList out{1,{{2,unsigned(count*2*sizeof(float)),stereo}}};
+    r->output(&out,ASClock());
 }
 bool ASSetPair(ASRoute *r, unsigned room, unsigned left, unsigned right) {
     if (r->proc || room>=r->widths.size()) return false;

@@ -1,0 +1,9 @@
+<resources>
+    <style name="Receive" parent="android:style/Theme.Material.NoActionBar">
+        <item name="android:windowBackground">#081819</item>
+        <item name="android:colorAccent">#51EDCD</item>
+        <item name="android:statusBarColor">#081819</item>
+        <item name="android:navigationBarColor">#081819</item>
+        <item name="android:fontFamily">sans</item>
+    </style>
+</resources>

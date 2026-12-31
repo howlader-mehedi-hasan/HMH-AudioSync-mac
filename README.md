@@ -1,4 +1,4 @@
-# HMH AudioSync 2.7
+# HMH AudioSync 2.8
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. System volume linking requires the separate native output driver. The older aggregate uses BlackHole 2ch.
 
@@ -6,9 +6,19 @@ A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the targ
 
 ## Start and check playback
 
-Each launch opens a Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.7.
+Each launch opens a Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.8.
 
-Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+Standby saves settings. Input Monitor can run separately. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+
+## Android phones and Input Monitor in 2.8
+
+**Mac → Android · HMH Audio Receive** starts an opt-in local server. In the [Android receiver](Android/README.md), discover the Mac or enter its IP, enter the displayed session code and connect. Select each paired phone in Outputs or assign apps independently. Stop the server to revoke the shared code. Sleep and quitting shut it down. Stop Sync stops playback and leaves the listener available. No AudioRelay, BlackHole, cloud account or new driver is needed for phone playback.
+
+A separate software output renders each phone from the same room timeline, off the hardware callbacks. Network delivery uses authenticated encrypted frames. All connected listeners know the same pairing secret. Keep it private and use a trusted LAN. A phone starts with a 95 ms latency estimate. Measure and adjust delay for the actual room. Independent phone hardware and variable Wi-Fi delay prevent a guarantee of sample-accurate synchrony.
+
+**Outputs → Choose input… → Input Monitor** monitors a compatible input through checked outputs including selected phones. It uses the first stereo pair or duplicates mono. Lower Master and start with headphones to avoid feedback. The separate input path uses master and room gain, mute and delay, its own gain ramp and peak limiter. App routes, app DSP and effects are not applied to this input. Enable it explicitly after setup. It is never automatically armed on launch. No microphone samples are stored.
+
+See the [roadmap](ROADMAP-BN.md) and [local packaging and GitHub release guide](RELEASES-BN.md). Run `make phonecheck` for the Swift server and actual Java decoder with two independent loopback streams.
 
 ## New controls in 2.7
 

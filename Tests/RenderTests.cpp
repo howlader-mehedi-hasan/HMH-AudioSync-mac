@@ -28,6 +28,59 @@ int main(int argc, char**) {
         assert(abs(x.l-.1f)<1e-5 && abs(x.r-.25f)<1e-5);
         puts("PASS: capture warmup, residual once, independent app levels, live mute swap");
     }
+    {
+        ASBus monitor(rate,2);
+        assert(!ASMonitorInput(&monitor,0,.032));
+        auto mic=ASMonitorInput(&monitor,1,.032);
+        assert(mic && monitor.queueSeconds==.032);
+        ASMonitorGain(mic,2);
+        unsigned pair[]={2};
+        auto one=ASOutput(&monitor,48000,0,1,pair);
+        auto two=ASOutput(&monitor,44100,1,1,pair);
+        ASSet(&monitor,0,1,0);
+        ASSet(&monitor,1,.5,12);
+        float voice[n],a[2*n]{},b[2*441]{};
+        fill_n(voice,n,.13f);
+        AudioBufferList in{1,{{1,sizeof voice,voice}}}, out1{1,{{2,sizeof a,a}}},out2{1,{{2,sizeof b,b}}};
+        for (int j=0;j<45;++j) {
+            auto t=5+j*.01;
+            mic->capture(&in,llround(t/secondsPerTick));
+            one->output(&out1,t);
+            two->output(&out2,t);
+        }
+        for (auto v:a) assert(abs(v-.26f)<1e-5);
+        for (auto v:b) assert(abs(v-.13f)<1e-5);
+        assert(ASRawPeak(mic,0)==.13f);
+        ASSet(&monitor,0,0,0);
+        for (int j=45;j<54;++j) {
+            auto t=5+j*.01;
+            mic->capture(&in,llround(t/secondsPerTick));
+            one->output(&out1,t);
+        }
+        for (auto v:a) assert(v==0);
+        ASClose(one); ASClose(two); ASClose(mic);
+        puts("PASS: live mono input x2 gain on 48/44.1 kHz stereo outputs, independent levels, delay and mute");
+        ASBus linked(rate,1);
+        auto interface=ASMonitorInput(&linked,4,.032);
+        ASMonitorGain(interface,4);
+        float values[4*n]{};
+        for(unsigned i=0;i<n;i++) {
+            values[i*4]=.6f; values[i*4+1]=-.3f; values[i*4+2]=1; values[i*4+3]=1;
+        }
+        AudioBufferList channels{1,{{4,sizeof values,values}}};
+        for(int j=0;j<35;j++) interface->capture(&channels,j);
+        auto sample=linked.read(34*n+30,35*n);
+        assert(abs(sample.l-.8f)<1e-5 && abs(sample.r+.4f)<1e-5);
+        values[0]=NAN;
+        interface->capture(&channels,36);
+        sample=linked.read(35*n,36*n);
+        assert(sample.l==0 && sample.r==0);
+        ASInvalidate(interface);
+        interface->capture(&channels,37);
+        assert(ASCaptured(&linked)==36*n);
+        ASClose(interface);
+        puts("PASS: input monitor selects first stereo pair, linked peak limit, nonfinite rejection and invalidation");
+    }
     ASBus bus(rate,3);
     unsigned widths[]={2,2,2};
     auto *route=ASOutput(&bus,rate,0,3,widths);

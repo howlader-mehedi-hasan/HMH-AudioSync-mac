@@ -39,7 +39,124 @@ extension Engine: Playback {
     }
 }
 
+struct MonitorService {
+    let authorize: () async -> Bool
+    let open: (Endpoint,[Endpoint]) throws -> MonitorPlayback
+    static let mac=MonitorService(authorize:{ await AVCaptureDevice.requestAccess(for:.audio) },
+        open:{ source,outputs in try Engine(outputs,systemAudio:false,separate:true,monitor:source) })
+}
+
 @MainActor final class Controller: ObservableObject {
+    private let monitorService: MonitorService?
+    private var monitorSession: MonitorPlayback?
+    private var monitorTask: Task<Void,Never>?
+    private var monitorDevice: Endpoint?
+    private var monitorDestinations: [Endpoint]=[]
+    private var monitorCounts=[UInt64]()
+    private var monitorMisses=0
+    var monitorStatusChanged: ((Bool)->Void)?
+    @Published private(set) var monitorEnabled=false {
+        didSet { if monitorEnabled != oldValue { monitorStatusChanged?(monitorEnabled) } }
+    }
+    @Published private(set) var monitorReady=false
+    @Published private(set) var monitorPeak:Float=0
+    @Published private(set) var monitorUID=""
+    @Published var monitorMessage:String?
+    @Published var monitorDB:Double = -12 {
+        didSet { monitorSession?.setMonitorGain(monitorDB) }
+    }
+    var monitorInputs:[Endpoint] { devices.filter(\.monitorInput) }
+    var chosenInput:Endpoint? { monitorInputs.first { $0.hardwareUID==monitorUID } }
+    func selectInput(_ id:String) {
+        if id != monitorUID { stopMonitor() }
+        monitorUID=id
+        defaults?.set(id,forKey:"AudioSync.monitorUID")
+        monitorMessage=nil
+    }
+    func stopMonitor(_ message:String?=nil) {
+        monitorTask?.cancel()
+        monitorTask=nil
+        monitorSession?.close()
+        monitorSession=nil
+        monitorDevice=nil
+        monitorDestinations=[]
+        monitorCounts=[]
+        monitorMisses=0
+        monitorPeak=0
+        monitorReady=false
+        monitorEnabled=false
+        monitorMessage=message
+    }
+    func setMonitor(_ on:Bool) {
+        if !on { stopMonitor(); return }
+        guard !monitorEnabled, !sleeping, !wizard, !busy, testing==nil, let service=monitorService else { return }
+        guard let input=chosenInput else { monitorMessage="প্রথমে Input থেকে ডিভাইস বাছুন।"; return }
+        let destinations=checkedOutputs
+        guard !destinations.isEmpty else { monitorMessage="Outputs থেকে অন্তত একটি অনলাইন স্পিকার বাছুন।"; return }
+        guard input.canMonitor(to:destinations) else {
+            monitorMessage="একই ভার্চুয়াল ইনপুট ও আউটপুট বা একই গ্রুপ ব্যবহার করা যাবে না।"; return
+        }
+        guard solo == nil else { monitorMessage="আগে End solo চাপুন।"; return }
+        monitorDevice=input
+        monitorDestinations=destinations
+        monitorEnabled=true
+        monitorMessage=nil
+        monitorDB=min(-12,monitorDB)
+        monitorTask=Task { [weak self] in
+            let allowed=await service.authorize()
+            guard !Task.isCancelled, let self else { return }
+            guard allowed else {
+                self.stopMonitor("মাইক অনুমতি দিন · … → Microphone Permission…"); return
+            }
+            do {
+                let playback=try await Task.detached { try service.open(input,destinations) }.value
+                guard !Task.isCancelled else { playback.close(); return }
+                guard self.monitorEnabled, self.monitorRouteValid else {
+                    playback.close()
+                    self.stopMonitor("ডিভাইস বদলেছে। আবার Input Monitor চালু করুন।"); return
+                }
+                self.monitorSession=playback
+                self.monitorTask=nil
+                self.updateMonitorLevels()
+            } catch {
+                if !Task.isCancelled { self.stopMonitor(error.localizedDescription) }
+            }
+        }
+    }
+    private var monitorRouteValid:Bool {
+        guard let input=chosenInput, let source=monitorDevice else { return false }
+        return input.object==source.object && input.hardwareUID==source.hardwareUID &&
+            input.inputs==source.inputs && input.rate==source.rate && input.members==source.members &&
+            checkedOutputs==monitorDestinations && input.canMonitor(to:monitorDestinations)
+    }
+    private func updateMonitorLevels() {
+        guard monitorEnabled else { return }
+        guard monitorRouteValid else {
+            stopMonitor("ইনপুট বা আউটপুট বদলেছে। আবার টিক দিন।"); return
+        }
+        guard let playback=monitorSession else { return }
+        let delays=mix.delays(monitorDestinations)
+        for (i,d) in monitorDestinations.enumerated() {
+            let gain=mix.rooms.first(where:{ $0.matches(d) }).map { mix.gain($0) } ?? 0
+            playback.set(i,gain:gain,delay:delays[d.uid] ?? 0)
+        }
+        playback.setMonitorGain(monitorDB)
+    }
+    func pollMonitor() {
+        guard let playback=monitorSession else { return }
+        guard playback.monitorHealthy && monitorRouteValid else {
+            stopMonitor("ইনপুট বা আউটপুট সংযোগ বদলেছে। আবার টিক দিন।"); return
+        }
+        let counts=[playback.captured]+playback.frames
+        let stalled=counts.contains(0) || zip(counts,monitorCounts).contains { $0 == $1 }
+        monitorCounts=counts
+        monitorMisses=stalled ? monitorMisses+1:0
+        if monitorMisses>=5 {
+            stopMonitor("অডিও ফ্রেম আসছে না। ইনপুট, সংযোগ ও মাইক অনুমতি দেখুন।"); return
+        }
+        monitorReady = !stalled
+        monitorPeak=playback.monitorPeak
+    }
     private let defaults: UserDefaults?
     private let login: LoginService?
     @Published var library=MixerLibrary() {
@@ -54,6 +171,7 @@ extension Engine: Playback {
     @Published var solo: SoloTarget? {
         didSet {
             guard solo != oldValue else { return }
+            if solo != nil && monitorEnabled { stopMonitor("Solo চালু থাকায় Input Monitor বন্ধ হয়েছে।") }
             syncApps()
             updateLevels()
         }
@@ -154,6 +272,7 @@ extension Engine: Playback {
             if let data = try? JSONEncoder().encode(mix) {
                 defaults?.set(data,forKey:"AudioSync.mix")
             }
+            updateMonitorLevels()
             updateLevels(previousMix:oldValue)
             if let edit=lastRoute, mix.locks[edit.client.id] != nil || mix.levels[edit.client.id]?.outputs != edit.applied {
                 lastRoute=nil
@@ -242,6 +361,31 @@ extension Engine: Playback {
         return signals.raw[i+1]
     }
     var checkedOutputs:[Endpoint] { connected.filter { mix.defaultIDs.contains($0.uid) } }
+    @Published var revealCode=false
+    @Published private(set) var phoneServer:PhoneServer?
+    @Published private(set) var phoneState=""
+    @Published private(set) var phones:[Endpoint]=[]
+    func sharePhones(_ enable:Bool) {
+        phoneServer?.stop()
+        phoneServer=nil
+        phoneState=""
+        phones=[]
+        refresh()
+        guard enable, !sleeping else { return }
+        do {
+            let server=try PhoneServer()
+            phoneServer=server
+            phoneState="Starting…"
+            server.start { [weak self,weak server] status,list in
+                Task { @MainActor in
+                    guard let self, let server, self.phoneServer === server else { return }
+                    self.phoneState=status
+                    self.phones=list
+                    self.refresh()
+                }
+            }
+        } catch { phoneState=error.localizedDescription }
+    }
     var limitedApps:[String] {
         guard mix.hasRoutes && mix.allAppsTogether != true && mix.locks.isEmpty else { return [] }
         let checked=Set(checkedOutputs.map(\.uid))
@@ -271,6 +415,7 @@ extension Engine: Playback {
         if let error { return error }
         if let appMessage { return appMessage }
         if busy { return "Connecting… অপেক্ষা করুন।" }
+        if monitorEnabled && !requested { return "Input Monitor · শুধু টিক দেওয়া স্পিকারগুলোতে ইনপুট যাবে।" }
         if !requested { return active.isEmpty ? "Outputs থেকে ডিভাইস বেছে Start Sync চাপুন।" : "Standby · শুধু সেটিংস সেভ হচ্ছে। শব্দ বদলাতে Start Sync চাপুন।" }
         if engine == nil { return "আউটপুট সংযুক্ত করুন অথবা Apps → Output দেখুন।" }
         if signals.errors>0 && (stalled || signals.captured==0) { return "অডিও চ্যানেলের ফরম্যাট মেলেনি। Re-Sync চাপুন।" }
@@ -325,16 +470,18 @@ extension Engine: Playback {
     var status: String {
         if busy { return "Connecting…" }
         if engine != nil { return "Sync active" }
+        if monitorEnabled { return monitorReady ? "Input live":"Opening input…" }
         if requested { return "Waiting for outputs" }
         return "Standby"
     }
     var outputID: UInt32 { HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0)) }
 
     init(defaults: UserDefaults? = .standard, inventory: @escaping () -> [Endpoint] = HAL.devices,
-         observe: Bool = true, login: LoginService? = nil,
+         observe: Bool = true, login: LoginService? = nil, monitor: MonitorService? = nil,
          openPlayback: @escaping ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback = { try Engine($0,separate:$1,plan:$2,mix:$3) }) {
         self.observe=observe
         self.login=login ?? (observe ? .mac:nil)
+        self.monitorService=monitor ?? (observe ? .mac:nil)
         self.defaults=defaults
         self.inventory=inventory
         self.openPlayback=openPlayback
@@ -342,6 +489,7 @@ extension Engine: Playback {
         var restored = saved.flatMap { try? JSONDecoder().decode(Mix.self,from:$0) } ?? Mix()
         restored.prepareForLaunch(inventory())
         mix=restored
+        monitorUID=defaults?.string(forKey:"AudioSync.monitorUID") ?? ""
         if let data=defaults?.data(forKey:"AudioSync.library"),
            let saved=try? JSONDecoder().decode(MixerLibrary.self,from:data) { library=saved }
         if library.measurements.isEmpty, let date=restored.rooms.compactMap(\.measuredAt).max() {
@@ -368,6 +516,7 @@ extension Engine: Playback {
                 if !self.sleeping && (tick == 0 || (tick == 2 && !self.mix.levels.isEmpty)) { self.refreshApps() }
                 if tick == 0 { self.refreshLogin() }
                 if tick == 0 || self.engine?.routeChanged == true { self.refresh() }
+                self.pollMonitor()
                 self.readMeters()
                 let signal = self.engine?.sending ?? []
                 if signal != self.sending { self.sending = signal }
@@ -378,7 +527,9 @@ extension Engine: Playback {
         center.addObserver(self,selector:#selector(wakeUp),name:NSWorkspace.didWakeNotification,object:nil)
     }
     @objc func sleepNow() {
+        stopMonitor()
         sleeping=true
+        sharePhones(false)
         bindMaster(nil) { nil }
         testSession?.cancel()
         rebuild()
@@ -394,17 +545,18 @@ extension Engine: Playback {
     func refresh() {
         guard !sleeping && !busy else { return }
         let prior = active
-        let all=inventory()
+        let all=inventory()+phones
         if observe {
             let state=SystemOutput.inspect(all)
             if state != systemOutput { systemOutput=state }
         }
         let current=outputID
         if current != macDefault { macDefault=current }
-        let now = all.filter { $0.listed || $0.mic }
+        let now = all.filter { $0.listed || $0.mic || $0.monitorInput }
         if now != devices {
             devices = now
             mix.discover(now)
+            updateMonitorLevels()
             if wizard, let calibrationMic, mic?.uid != calibrationMic {
                 endWizard()
                 error="Microphone changed. Start a new calibration using the same mic for every room."
@@ -467,6 +619,7 @@ extension Engine: Playback {
         rebuild()
     }
     func stop() {
+        stopMonitor()
         requested=false
         notice=nil
         rebuild()
@@ -566,7 +719,7 @@ extension Engine: Playback {
         }
     }
     func test(_ uid: String) {
-        guard testing == nil, !busy, !wizard, solo == nil,
+        guard testing == nil, !busy, !wizard, solo == nil, !monitorEnabled,
               let room=mix.rooms.first(where: { $0.id == uid }),
               let d=devices.first(where: { room.matches($0) }) else { return }
         error=nil
@@ -591,6 +744,7 @@ extension Engine: Playback {
     }
     func beginWizard() {
         guard engine != nil, solo == nil else { return }
+        if monitorEnabled { stopMonitor("ক্যালিব্রেশনের সময় Input Monitor বন্ধ থাকবে।") }
         readings=[:]
         verifying=false
         verification=nil
@@ -738,6 +892,7 @@ extension Controller {
         guard editable else { return }
         let next=scene.restored(over:mix)
         guard compatible(next) else { return }
+        if monitorEnabled { stopMonitor("Scene বদলেছে। Input Monitor আবার চালু করুন।") }
         undoScene=undo ? nil : mix
         lastRoute=nil
         pendingGroup=false
@@ -816,6 +971,12 @@ extension Controller {
     func whySilent(_ room:Room) -> String {
         guard connected.contains(where:room.matches) else { return "Offline · এই ডিভাইসটি আবার সংযুক্ত করুন।" }
         if let error { return error }
+        if monitorEnabled && checkedOutputs.contains(where:room.matches) {
+            if mix.gain(room)==0 { return "Master অথবা স্পিকারের ভলিউম মিউট বা শূন্য।" }
+            if !monitorReady { return "Input Monitor সংযোগের অপেক্ষায়।" }
+            if monitorPeak>0.00001 { return "ইনপুট সিগন্যাল আছে। Gain ও স্পিকারের ভলিউম দেখুন।" }
+            if !requested { return "ইনপুট নীরব। মাইকের গেইন ও সংযোগ দেখুন।" }
+        }
         if !requested { return "Standby · Start Sync চাপুন।" }
         if busy { return "Connecting…" }
         if mix.muted || mix.master==0 { return "Master মিউট অথবা শূন্য।" }

@@ -3,7 +3,11 @@ import ServiceManagement
 import Foundation
 
 // The real controller drives this sink without touching system audio, defaults or power state.
-private final class Sink: Playback {
+private final class Sink: Playback, MonitorPlayback {
+    var monitorPeak: Float=0.2
+    var monitorHealthy=true
+    var inputDB=0.0
+    func setMonitorGain(_ db:Double) { inputDB=db }
     var snapshot=SignalSnapshot()
     var speakers: [Endpoint] = []
     var rate = 48000.0, level = Float(0.1)
@@ -312,6 +316,63 @@ private final class Sink: Playback {
         precondition(app.mix.levels==preserved && app.mix.hasRoutes)
         print("PASS: five concurrent outputs, uncheck all holds silence, one group with saved app route restoration")
         app.stop()
+        let monitorSink=Sink()
+        var monitorDevices=[mic,hdmi,bt,loop,mac]
+        let service=MonitorService(authorize:{true},open:{ source,outputs in
+            precondition(source.hardwareUID==mic.hardwareUID)
+            try monitorSink.connect(outputs,separate:true)
+            return monitorSink
+        })
+        let listening=Controller(defaults:nil,inventory:{ monitorDevices },observe:false,monitor:service)
+        precondition(!listening.monitorEnabled && listening.monitorInputs.contains(mic) && !listening.monitorInputs.contains(mac))
+        precondition(!loop.canMonitor(to:[loop]) && !loop.canMonitor(to:[]) && !mic.canMonitor(to:[aggregate,bt]))
+        precondition(mic.canMonitor(to:[bt,hdmi]) && bt.canMonitor(to:[bt]))
+        listening.setMonitor(true)
+        precondition(!listening.monitorEnabled)
+        listening.selectInput(mic.hardwareUID)
+        listening.mix.choose(bt.uid,selected:true,devices:monitorDevices)
+        listening.mix.choose(hdmi.uid,selected:true,devices:monitorDevices)
+        listening.mix.setApp("separate",AppLevel(outputs:[loop.uid]))
+        listening.monitorDB=12
+        listening.setMonitor(true)
+        func waitForMonitor() async throws {
+            for _ in 0..<200 {
+                listening.pollMonitor()
+                if listening.monitorReady { return }
+                try await Task.sleep(nanoseconds:5_000_000)
+            }
+            preconditionFailure("Monitor did not open")
+        }
+        try await waitForMonitor()
+        precondition(!listening.requested && listening.engine==nil && monitorSink.speakers==[hdmi,bt])
+        precondition(monitorSink.inputDB == -12 && listening.monitorPeak==0.2)
+        listening.monitorDB=6
+        listening.mix.master=0.35
+        precondition(monitorSink.inputDB==6 && monitorSink.settings[bt.uid]?.0==0.35)
+        listening.mix.muted=true
+        precondition(monitorSink.settings[hdmi.uid]?.0==0)
+        listening.mix.choose(hdmi.uid,selected:false,devices:monitorDevices)
+        precondition(!listening.monitorEnabled && monitorSink.closed)
+        listening.setMonitor(true)
+        try await waitForMonitor()
+        monitorDevices.removeAll { $0==mic }
+        listening.refresh()
+        precondition(!listening.monitorEnabled && listening.chosenInput==nil && monitorSink.closed)
+        monitorDevices.append(mic)
+        listening.refresh()
+        precondition(!listening.monitorEnabled && listening.chosenInput==mic)
+        listening.setMonitor(true)
+        try await waitForMonitor()
+        listening.sleepNow()
+        listening.wakeUp()
+        precondition(!listening.monitorEnabled && monitorSink.closed)
+        let denied=Controller(defaults:nil,inventory:{ [mic,bt] },observe:false,monitor:MonitorService(authorize:{false},open:{ _,_ in fatalError("Denied") }))
+        denied.selectInput(mic.hardwareUID)
+        denied.mix.choose(bt.uid,selected:true,devices:[bt])
+        denied.setMonitor(true)
+        for _ in 0..<50 where denied.monitorEnabled { try await Task.sleep(nanoseconds:2_000_000) }
+        precondition(!denied.monitorEnabled && denied.monitorMessage != nil)
+        print("PASS: Input Monitor opt-in, standby without taps, checked destinations only, safe gain, master, unplug, sleep, denial")
         let tools=Controller(defaults:nil,inventory:{ [bt,hdmi,jack] },observe:false)
         tools.setApps([chrome,spotify])
         tools.mix.discover([bt,hdmi,jack])

@@ -58,7 +58,26 @@ struct SignalSnapshot: Equatable {
     var output: Float { rendered.values.max() ?? 0 }
 }
 
-final class Engine {
+protocol MonitorPlayback: AnyObject {
+    var monitorPeak: Float { get }
+    var monitorHealthy: Bool { get }
+    var captured: UInt64 { get }
+    var frames: [UInt64] { get }
+    func setMonitorGain(_ db:Double)
+    func set(_ index:Int,gain:Double,delay:Double)
+    func close()
+}
+
+final class Engine: MonitorPlayback {
+    private var monitorRoute:OpaquePointer?
+    var monitorPeak:Float { monitorRoute.map { ASRawPeak($0,0) } ?? 0 }
+    var monitorHealthy:Bool {
+        guard let monitorRoute else { return false }
+        return !routeChanged && ASFormatErrors(monitorRoute)==0
+    }
+    func setMonitorGain(_ db:Double) {
+        if let monitorRoute { ASMonitorGain(monitorRoute,Float(pow(10,min(12,max(-30,db))/20))) }
+    }
     var snapshot: SignalSnapshot {
         var v=SignalSnapshot(captured:captured,frames:frames,raw:tap?.peaks ?? [],
                              sources:appPlan.stems.map(\.id),mix:level,errors:tap?.formatErrors ?? 0,resets:resets)
@@ -106,6 +125,7 @@ final class Engine {
         }
         throw AudioFailure("No audio callback for this app mix.")
     }
+    private var phonePulls=[(PhonePeer,UUID)]()
     private var outputs = [OpaquePointer]()
     private var watches = [JackWatch]()
     var routeChanged: Bool { outputs.contains { ASInvalidated($0) } }
@@ -123,12 +143,27 @@ final class Engine {
         return Set(speakers.indices.compactMap { ASLastSignal(bus,UInt32($0)) > cutoff ? speakers[$0].uid : nil })
     }
 
-    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false, plan: AppPlan = AppPlan(), mix: InputMix? = nil) throws {
+    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false, plan: AppPlan = AppPlan(), mix: InputMix? = nil, monitor: Endpoint? = nil) throws {
         speakers = devices
-        if systemAudio { tap = try Tap(plan) }
-        guard let mixer = ASCreate(rate, UInt32(max(1,speakers.count))) else { throw AudioFailure("Unsupported audio rate.") }
+        if let input=monitor {
+            guard !systemAudio, input.canMonitor(to:devices),
+                  let now=HAL.device(input.object), now.hardwareUID==input.hardwareUID,
+                  now.monitorInput, now.inputs==input.inputs, now.members==input.members, now.rate==input.rate
+            else { throw AudioFailure("Input or output changed. Select compatible devices.") }
+            try HAL.checkPCM(input.object,HAL.input,rate:input.rate,channels:input.inputs)
+        } else if systemAudio { tap = try Tap(plan) }
+        guard let mixer = ASCreate(monitor?.rate ?? rate, UInt32(max(1,speakers.count))) else { throw AudioFailure("Unsupported audio rate.") }
         bus = mixer
         do {
+            if let input=monitor {
+                let block=([input]+devices).map {
+                    $0.phone != nil ? 0.010 : Double(HAL.value($0.object,kAudioDevicePropertyBufferFrameSize,UInt32(512)))/$0.rate
+                }.max() ?? 0
+                guard let route=ASMonitorInput(mixer,UInt32(input.inputs),max(0.032,block*3)) else {
+                    throw AudioFailure("Unsupported input format.")
+                }
+                monitorRoute=route
+            }
             if devices.isEmpty && systemAudio {
                 ASHold(mixer)
             } else {
@@ -136,6 +171,9 @@ final class Engine {
             }
             let initial=mix ?? InputMix(defaults:Set(devices.map(\.uid)),levels:[:])
             try tap?.start(mixer,mix:initial,devices:devices,waiting:false)
+            if let input=monitor, let route=monitorRoute {
+                try requireAudio(ASStart(route,input.object),"Open "+input.name+" for Input Monitor")
+            }
         } catch {
             close()
             throw error
@@ -145,6 +183,7 @@ final class Engine {
     func connect(_ devices: [Endpoint], separate: Bool) throws {
         guard !Endpoint.overlaps(devices) else { throw AudioFailure("Select either an audio group or its individual devices, not both.") }
         guard !devices.isEmpty, devices.allSatisfy({ device in
+            if device.phone != nil { return device.speaker && device.outputs==2 && device.rate==48000 }
             guard device.speaker, let now = HAL.device(device.object) else { return false }
             return now.uid == device.uid && now.kind == device.kind && now.outputs == device.outputs && now.members == device.members
         }) else {
@@ -176,6 +215,17 @@ final class Engine {
     private func play(_ id: AudioObjectID, first: Int, devices: [Endpoint]) throws {
         let widths = devices.map { UInt32($0.outputs) }
         let sr = devices[0].rate
+        if let phone=devices.first?.phone {
+            guard devices.count==1,let route=ASOutput(bus,sr,UInt32(first),1,widths) else {
+                throw AudioFailure("Unsupported Android output.")
+            }
+            outputs.append(route)
+            let token=phone.attach { samples in
+                samples.withUnsafeMutableBufferPointer { ASRenderPhone(route,$0.baseAddress,UInt32($0.count/2)) }
+            }
+            phonePulls.append((phone,token))
+            return
+        }
         try HAL.checkPCM(id, HAL.output, rate: sr, channels: Int(widths.reduce(0,+)))
         guard let out = ASOutput(bus, sr, UInt32(first), UInt32(widths.count), widths) else {
             throw AudioFailure("Unsupported channel layout.")
@@ -204,6 +254,8 @@ final class Engine {
     }
     private func closeOutputs() {
         for route in outputs { ASInvalidate(route) }
+        for (phone,token) in phonePulls { phone.detach(token) }
+        phonePulls.removeAll()
         for watch in watches { watch.stop() }
         watches.removeAll()
         for route in outputs { ASClose(route) }
@@ -216,6 +268,11 @@ final class Engine {
         speakers = []
     }
     func close() {
+        if let route=monitorRoute {
+            for output in outputs { ASInvalidate(output) }
+            ASClose(route)
+            monitorRoute=nil
+        }
         warming?.stop()
         warming=nil
         tap?.stop()
