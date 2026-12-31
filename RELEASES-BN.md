@@ -1,57 +1,23 @@
-## Android 1.1.1
+# HMH AudioSync · GitHub Releases
 
-Mac 2.9 রেখে এই প্যাচটি Android/releases/v1.1.1 থেকে প্রকাশ করতে পারবেন। ট্যাগ android-v1.1.1। APK, সোর্স ZIP, PLAYBACK-FIX-BN.md ও SHA256SUMS এই ফোল্ডারেই আছে। আগের Mac রিলিজ অক্ষত রাখুন।
+[সর্বশেষ ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest) · [পুরোনো সব সংস্করণ](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases)
 
-## আগের যৌথ সংস্করণ
+বর্তমান জোড়া **Mac 2.9 + Android 1.1.1**। ট্যাগ `v2.9-android-1.1.1`। মূল `v2.9` ট্যাগে Android 1.1.0 আছে। ফোনে শব্দ না এলে 1.1.1 দিয়ে আপডেট করুন। [পরীক্ষার ফল](Android/PLAYBACK-FIX-BN.md)
 
-# সংস্করণভিত্তিক লোকাল বিল্ড ও GitHub Releases
+## আগের সোর্স কীভাবে রাখা হয়েছে
 
-বর্তমান জোড়া **Mac 2.9** ও **Android 1.1.0**। মূল সোর্স একটিই Git প্রজেক্টে। Mac অ্যাপে পরিবর্তন হলে Resources/Info.plist-এ CFBundleShortVersionString ও CFBundleVersion বাড়ান। Android আপডেটে Android/AndroidManifest.xml-এর versionName এবং versionCode দুটোই বাড়ান। ইতিমধ্যে বিতরণ করা সংস্করণের ফাইল বদলাবেন না।
+প্রথম কমিটে Mac 1.0 ছিল। সেই কমিট থেকে 1.0 অ্যাপটি নতুন করে বিল্ড করা হয়েছে। 2.0 থেকে 2.9 ও ফোনের পরের প্যাচের কমিটগুলো সংরক্ষিত সোর্স ZIP থেকে তৈরি। প্রতিটি কমিটের বিবরণে আর্কাইভের SHA-256 আছে। কমিটের তারিখটি সোর্স সংরক্ষণের তারিখ। পুরোনো বিল্ডের আসল প্রকাশের তারিখ হিসেবে সেটি ব্যবহার করবেন না।
 
-## ১ · নিজের Mac-এ তৈরি এবং যাচাই
+## নতুন সংস্করণ প্রকাশের ধাপ
 
-প্রজেক্টের মূল ফোল্ডারে চালান। Android-এর প্রয়োজনীয় টুল ও গোপন signing backup-এর নির্দেশনা Android/README.md-এ আছে। নতুন মেশিনে আগের signing backup ফেরত আনতে ভুলবেন না।
+১. Mac-এর জন্য `Resources/Info.plist`-এ CFBundleShortVersionString ও CFBundleVersion, Android-এর জন্য `Android/AndroidManifest.xml`-এ versionName ও versionCode প্রয়োজন অনুযায়ী বাড়ান। Android-এর আগের সাইনিং কী নিরাপদ ব্যাকআপ থেকে ব্যবহার করুন। [Android বিল্ড](Android/README.md) ও [ড্রাইভার বিল্ড](Driver/README.md) দেখুন।
 
-```sh
-make check
-make phonecheck discoverycheck
-make app BIN="dist/v2.9/HMH AudioSync.app"
-Android/build.sh
-Tools/package-release.sh
-(cd dist/v2.9 && shasum -a 256 -c SHA256SUMS)
-```
+২. প্রযোজ্য পরীক্ষাগুলো চালান। `make check`, `make phonecheck discoverycheck`, `make nativecheck` দিয়ে শুরু করুন। নতুন খালি ফোল্ডারে Mac অ্যাপ বিল্ড করুন। Android বদলালে `Android/build.sh` দিয়ে APK তৈরি করুন। `Tools/package-release.sh` চালানোর আগে গন্তব্য দেখুন। Mac-এর সংস্করণ অপরিবর্তিত থাকলে আগের প্যাকেজ ওভাররাইট না করে আলাদা ফোল্ডার ব্যবহার করুন।
 
-নতুন সংস্করণ হলে উদাহরণের নম্বর বদলান। প্যাকেজ স্ক্রিপ্টটি দুই সংস্করণ পড়ে ফাইল মেলায়। Mac-এর GitHub অ্যাসেট হবে Mac ZIP। ফোনের জন্য APK। গাইড, রিপোর্ট, চেকসম এবং সোর্স ZIP-ও পাবেন। ড্রাইভার আগের সংস্করণের মতোই আছে। আগে থেকে ইনস্টল থাকলে আবার দেওয়ার দরকার নেই।
+৩. সোর্স এবং ডকুমেন্টেশন পর্যালোচনা করে কমিট করুন। `git diff --cached --check` ও `git diff --cached --stat` দেখুন। `dist/`, `.build/`, `Android/.signing/`, `Android/build/`, `Android/releases/`, ব্যক্তিগত সেটিংস ও গোপন কী কখনো কমিট বা আপলোড করবেন না। README-এর লিংক আপডেট করুন।
 
-## ২ · সোর্স সংরক্ষণ
+৪. সংস্করণের কমিটে নতুন annotated tag দিন। যেমন পরের Mac রিলিজ 3.0 হলে `git tag -a v3.0 -m "HMH AudioSync 3.0"`। প্রথমে `git push --dry-run origin main --follow-tags` যাচাই করুন। তারপরে `git push origin main --follow-tags` দিন।
 
-প্রথমে পরিবর্তনগুলো পর্যালোচনা করুন। Android/.signing, Android/build, Android/releases, dist ও .build সোর্স কমিটে যাবে না। কোনো গোপন তথ্য, ব্যক্তিগত স্ক্রিনশট বা কী যোগ করবেন না।
+৫. GitHub-এ **Releases → Draft a new release** থেকে ওই ট্যাগ বাছুন। Mac ZIP, ফোনের APK, ড্রাইভার PKG, সোর্স ZIP, বাংলা গাইড, রিপোর্ট এবং সব ফাইলের নতুন SHA256SUMS যুক্ত করুন। পরিবর্তন, প্রয়োজনীয় সিস্টেম, সিগনেচার ও সীমাবদ্ধতার কথা লিখুন। পুরোনো রিলিজ অপরিবর্তিত রাখুন।
 
-```sh
-git status --short
-git add -- .gitignore Android Sources Tests Tools Resources Driver Makefile README.md ROADMAP-BN.md TEST-REPORT.md RELEASES-BN.md
-git diff --cached --check
-git diff --cached --stat
-git diff --cached --name-only
-```
-
-পর্যালোচনার পরে একই অবস্থার কোড একবার কমিট করে ট্যাগ দিন। পরবর্তী পরিবর্তনগুলো ছোট ছোট কমিট করে শেষে নতুন ট্যাগ দিন। Android আলাদা আপডেট হলে android-v1.1.1-এর মতো আলাদা ট্যাগ ব্যবহার করা যায়।
-
-```sh
-git commit -m "HMH AudioSync 2.9 and HMH Audio Receive 1.1.0"
-git tag -a v2.9 -m "Mac 2.9 + Android 1.1.0"
-git remote get-url origin
-```
-
-## ৩ · আপনি প্রকাশ করতে চাইলে
-
-রিমোট ও রিপোজিটরির দৃশ্যমানতা যাচাইয়ের পরে এই কমান্ড দুটি সোর্স ও ট্যাগ GitHub-এ পাঠাবে। এগুলো লোকাল বিল্ড বা স্ক্রিপ্টের অংশ নয়।
-
-```sh
-git push origin main
-git push origin v2.9
-```
-
-GitHub-এ রিপোজিটরির Releases খুলে নতুন Draft বানান। বিদ্যমান v2.9 ট্যাগ বাছুন। dist/v2.9 থেকে HMH-AudioSync-Mac.zip, HMH-Audio-Receive-1.1.0.apk, HMH-AudioSync-Source.zip, Guide-BN.html, TEST-REPORT.md, SHA256SUMS দিন। Android-এর আলাদা সোর্স ZIP-ও যুক্ত করতে পারেন। SHA256SUMS-এর সঙ্গে সব ফাইল মিলিয়ে নিন। GitHub-এর নিজের তৈরি source archive-এ ট্যাগের সোর্স থাকবে। লোকাল Mac ও Android বিল্ড আলাদাভাবে আপলোড করতে হবে।
-
-বাস্তব ফোন ও Wi-Fi-তে যাচাই শেষ না হলে পরীক্ষামূলক প্রকাশ হিসেবে চিহ্নিত রাখুন। Apple Developer ID ও notarization নেই। Android APK স্থানীয় চাবি দিয়ে স্বাক্ষরিত। যাচাই করে তবেই Publish করুন। পরের সংস্করণের জন্য পুরোনো ট্যাগ বা অ্যাসেট বদলাবেন না।
+৬. প্রকাশের আগে চেকসম মিলিয়ে নিন। সর্বশেষ সংস্করণকে **Latest** হিসেবে প্রকাশ করে ডাউনলোড লিংকগুলো পরীক্ষা করুন।
