@@ -2,7 +2,7 @@ SHELL := /bin/bash
 BIN = dist/HMH AudioSync.app
 SWIFT = swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 -import-objc-header Sources/Render.h
 CXXFLAGS = -std=c++20 -Wall -Wextra -O2 -mmacosx-version-min=14.2
-AUDIO = Sources/Devices.swift Sources/Group.swift Sources/Engine.swift .build/Render.o
+AUDIO = Sources/AppAudio.swift Sources/Devices.swift Sources/Group.swift Sources/Engine.swift .build/Render.o
 SOURCES = $(wildcard Sources/*.swift)
 .PHONY: app check
 app: .build/AudioSync .build/AudioSync.icns Resources/Info.plist Resources/Guide-BN.html
@@ -14,21 +14,27 @@ app: .build/AudioSync .build/AudioSync.icns Resources/Info.plist Resources/Guide
 	codesign --verify --strict "$(BIN)"
 .build:
 	mkdir -p .build
-.build/Render.o: Sources/Render.cpp Sources/Render.h | .build
+.build/Render.o: Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
 	clang++ $(CXXFLAGS) -c $< -o $@
-.build/probe: Sources/Devices.swift Sources/Group.swift Tools/Probe.swift | .build
-	swiftc -module-cache-path .build/modules $^ -o $@
+.build/probe: $(AUDIO) Tools/Probe.swift
+	$(SWIFT) $^ -lc++ -o $@
 .build/routecheck: $(AUDIO) Tools/RouteCheck.swift
 	$(SWIFT) $^ -lc++ -o $@
 .build/AudioSync: $(SOURCES) .build/Render.o
 	$(SWIFT) -O $^ -lc++ -o $@
-.build/rendertests: Tests/RenderTests.cpp Sources/Render.cpp Sources/Render.h | .build
+.build/rendertests: Tests/RenderTests.cpp Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
 	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
 .build/signaltests: Tests/SignalTests.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO)
 	$(SWIFT) -O $^ -lc++ -o $@
-check: .build/rendertests .build/signaltests
+.build/routingtests: Tests/RoutingTests.swift Sources/Controller.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO)
+	$(SWIFT) -O $^ -lc++ -o $@
+.build/dsptests: Tests/DSPTests.cpp Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
+	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
+check: .build/rendertests .build/signaltests .build/routingtests .build/dsptests
+	.build/dsptests
 	.build/rendertests
 	.build/signaltests
+	.build/routingtests
 .build/AudioSync.icns: Tools/Icon.swift | .build
 	swift -module-cache-path .build/modules $<
 	iconutil -c icns .build/AudioSync.iconset -o $@

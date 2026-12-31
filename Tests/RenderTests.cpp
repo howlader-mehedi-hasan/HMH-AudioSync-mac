@@ -4,6 +4,30 @@
 
 int main(int argc, char**) {
     constexpr unsigned n=480, rate=48000;
+    {
+        ASBus mix(rate,1);
+        ASRoute input(mix,rate,0);
+        ASPrepareInput(&input,2,true);
+        ASAppGain(&input,0,.5f);
+        ASAppGain(&input,1,0);
+        float channels[n*6];
+        for (unsigned i=0;i<n;++i) {
+            float frame[]={.1f,.1f,.4f,0,0,.6f};
+            copy_n(frame,6,channels+6*i);
+        }
+        AudioBufferList stems{1,{{6,sizeof channels,channels}}};
+        input.capture(&stems,1);
+        assert(mix.written==0 && ASFrames(&input)>0);
+        ASActivateInput(&input);
+        input.capture(&stems,2);
+        Stereo x=mix.read(42,n);
+        assert(abs(x.l-.3f)<1e-5 && abs(x.r-.1f)<1e-5);
+        ASAppGain(&input,0,0); ASAppGain(&input,1,.25f);
+        input.capture(&stems,3);
+        x=mix.read(2*n-5,2*n);
+        assert(abs(x.l-.1f)<1e-5 && abs(x.r-.25f)<1e-5);
+        puts("PASS: capture warmup, residual once, independent app levels, live mute swap");
+    }
     ASBus bus(rate,3);
     unsigned widths[]={2,2,2};
     auto *route=ASOutput(&bus,rate,0,3,widths);
@@ -41,6 +65,28 @@ int main(int argc, char**) {
     ASClose(route);
     assert(ASOutput(&bus,rate,2,3,widths)==nullptr);
     puts("PASS: distinct stereo channels, volume ratio, mute, delay, room-specific chirps");
+    // Six-channel display with a preferred stereo pair, then USB mono and Bluetooth stereo.
+    unsigned layout[]={6,1,2};
+    auto multi=ASOutput(&bus,rate,0,3,layout);
+    assert(multi && ASSetPair(multi,0,4,2));
+    assert(!ASSetPair(multi,0,2,2) && !ASSetPair(multi,0,1,6));
+    float wide[n*9];
+    AudioBufferList surround{1,{{9,sizeof wide,wide}}};
+    fill_n(wide,9*n,1.f);
+    ASSet(&bus,2,.5,0);
+    ASCalibrating(&bus,true);
+    ASPing(&bus,-2,4,1,false);
+    multi->output(&surround,4.01);
+    float peaks[9]={};
+    for (unsigned i=0;i<n*9;++i) peaks[i%9]=max(peaks[i%9],abs(wide[i]));
+    for (unsigned i:{0,1,3,5}) assert(peaks[i]==0);
+    for (unsigned i:{2,4,6,7,8}) assert(peaks[i]>.01f);
+    ASInvalidate(multi);
+    assert(ASInvalidated(multi));
+    multi->output(&surround,4.02);
+    for (float sample:wide) assert(sample==0);
+    ASClose(multi);
+    puts("PASS: preferred display channels, unused channels silent, adjacent mono/stereo and jack cutoff");
     ASBus other(rate,2);
     ASRoute producer(other,rate,0);
     auto a=ASOutput(&other,44100,0,1,widths), b=ASOutput(&other,48000,1,1,widths);

@@ -11,6 +11,33 @@ func requireAudio(_ status: OSStatus, _ action: String) throws {
     if status != noErr { throw AudioFailure("\(action) (Core Audio \(status)).") }
 }
 
+enum OutputKind: String, Codable {
+    case bluetooth = "Bluetooth"
+    case hdmi = "HDMI"
+    case display = "DisplayPort"
+    case usb = "USB"
+    case wired = "3.5 mm"
+}
+
+struct JackState: Equatable {
+    var source: UInt32?
+    var terminal: UInt32?
+    var plugged: Bool?
+
+    // Built-in output UIDs can survive a switch back to internal speakers.
+    // Require positive evidence of the current port, never just a name or UID.
+    var external: Bool {
+        guard plugged != false else { return false }
+        let ports = [kAudioStreamTerminalTypeHeadphones, kAudioStreamTerminalTypeLine,
+                     0x6864706e, 0x6c6f7574] // 'hdpn', 'lout'
+        if let source, !ports.contains(source) { return false }
+        if let terminal, terminal != kAudioStreamTerminalTypeUnknown {
+            return ports.contains(terminal)
+        }
+        return source != nil
+    }
+}
+
 struct Endpoint: Equatable, Identifiable {
     let uid: String
     let object: AudioObjectID
@@ -19,11 +46,29 @@ struct Endpoint: Equatable, Identifiable {
     let inputs, outputs: Int
     let rate: Double
     let latency: Double
+    var jack = JackState()
+    var stereo: [UInt32] = []
     var id: String { uid }
-    var bluetooth: Bool {
-        transport == kAudioDeviceTransportTypeBluetooth || transport == kAudioDeviceTransportTypeBluetoothLE
+    var kind: OutputKind? {
+        guard outputs > 0, !uid.hasPrefix("site.howlader.AudioSync.") else { return nil }
+        switch transport {
+        case kAudioDeviceTransportTypeBluetooth, kAudioDeviceTransportTypeBluetoothLE: return .bluetooth
+        case kAudioDeviceTransportTypeHDMI: return .hdmi
+        case kAudioDeviceTransportTypeDisplayPort: return .display
+        case kAudioDeviceTransportTypeUSB: return .usb
+        case kAudioDeviceTransportTypeBuiltIn where jack.external: return .wired
+        default: return nil
+        }
     }
-    var speaker: Bool { bluetooth && outputs > 0 }
+    var speaker: Bool { kind != nil }
+    var supportsHeadphones: Bool {
+        outputs == 2 && (kind == .wired || kind == .usb || kind == .bluetooth)
+    }
+    var pair: [UInt32] {
+        guard stereo.count == 2, stereo[0] != stereo[1],
+              stereo.allSatisfy({ $0 > 0 && $0 <= outputs }) else { return [0, outputs == 1 ? 0 : 1] }
+        return stereo.map { $0 - 1 }
+    }
     var mic: Bool {
         inputs > 0 && [kAudioDeviceTransportTypeUSB, kAudioDeviceTransportTypeBuiltIn].contains(transport)
     }
@@ -74,18 +119,29 @@ enum HAL {
         }.max() ?? 0
         return (base + safety + frames + Double(stream)) * 1000 / max(rate, 1)
     }
+    static func jackState(_ id: AudioObjectID) -> JackState {
+        let stream = ids(id, kAudioDevicePropertyStreams, output).first
+        let terminal = stream.map { value($0, kAudioStreamPropertyTerminalType, UInt32(0)) }
+        let connected = ids(id, kAudioDevicePropertyJackIsConnected, output).first
+        return JackState(source: ids(id,kAudioDevicePropertyDataSource,output).first,
+                         terminal: terminal, plugged: connected.map { $0 != 0 })
+    }
+    static func device(_ id: AudioObjectID) -> Endpoint? {
+        guard value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) != 0,
+              let uid = string(id, kAudioDevicePropertyDeviceUID),
+              let name = string(id, kAudioObjectPropertyName) else { return nil }
+        let rate = value(id, kAudioDevicePropertyNominalSampleRate, 0.0)
+        guard rate.isFinite, rate > 0 else { return nil }
+        let transport = value(id, kAudioDevicePropertyTransportType, UInt32(0))
+        let width = channels(id, output)
+        return Endpoint(uid: uid, object: id, name: name, transport: transport,
+                        inputs: channels(id, input), outputs: width, rate: rate,
+                        latency: latency(id, rate: rate),
+                        jack: transport == kAudioDeviceTransportTypeBuiltIn && width > 0 ? jackState(id) : JackState(),
+                        stereo: width > 2 ? ids(id,kAudioDevicePropertyPreferredChannelsForStereo,output) : [])
+    }
     static func devices() -> [Endpoint] {
-        ids(system, kAudioHardwarePropertyDevices).compactMap { id in
-            guard value(id, kAudioDevicePropertyDeviceIsAlive, UInt32(0)) != 0,
-                  let uid = string(id, kAudioDevicePropertyDeviceUID),
-                  let name = string(id, kAudioObjectPropertyName) else { return nil }
-            let rate = value(id, kAudioDevicePropertyNominalSampleRate, 0.0)
-            guard rate.isFinite, rate > 0 else { return nil }
-            return Endpoint(uid: uid, object: id, name: name,
-                            transport: value(id, kAudioDevicePropertyTransportType, UInt32(0)),
-                            inputs: channels(id, input), outputs: channels(id, output), rate: rate,
-                            latency: latency(id, rate: rate))
-        }
+        ids(system, kAudioHardwarePropertyDevices).compactMap(device)
     }
     static func ourProcess() throws -> AudioObjectID {
         var address = address(kAudioHardwarePropertyTranslatePIDToProcessObject)
@@ -93,5 +149,18 @@ enum HAL {
         try requireAudio(AudioObjectGetPropertyData(system, &address, 4, &pid, &bytes, &object), "Identify this app")
         guard object != 0 else { throw AudioFailure("Cannot exclude AudioSync from system audio.") }
         return object
+    }
+}
+
+extension HAL {
+    static func checkPCM(_ id: AudioObjectID, _ scope: UInt32, rate: Double, channels: Int) throws {
+        let formats = streams(id, scope)
+        guard (8000...192000).contains(rate), channels > 0,
+              formats.reduce(0, { $0 + Int($1.mChannelsPerFrame) }) == channels,
+              formats.allSatisfy({ $0.mFormatID == kAudioFormatLinearPCM &&
+                  $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 && $0.mBitsPerChannel == 32 &&
+                  $0.mSampleRate == rate && $0.mBytesPerFrame == 4 * $0.mChannelsPerFrame }) else {
+            throw AudioFailure("Audio format changed or is unsupported. Check Audio MIDI Setup and retry.")
+        }
     }
 }

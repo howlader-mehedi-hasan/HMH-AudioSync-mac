@@ -1,8 +1,20 @@
-# HMH AudioSync
+# HMH AudioSync 2.0
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. No package downloads, virtual audio drivers or cloud services are needed.
 
 [বাংলা ব্যবহার নির্দেশিকা](Resources/Guide-BN.html) · [Test report](TEST-REPORT.md)
+
+## Select outputs
+
+Connect Bluetooth speakers in macOS or plug in a display (HDMI / DisplayPort), USB audio device, or 3.5 mm headphones / line out. Pick any combination in **Outputs** and choose **Start Sync**. New devices start unchecked. Each output has its own volume, mute, test tone, name, and delay. Saved Bluetooth groups from 1.0 continue to work. Only selected outputs rejoin automatically during a session. Bluetooth pairing and the macOS default output remain under system control.
+
+Virtual devices, aggregates, microphone-only inputs and the Mac’s internal speakers are excluded. The built-in jack needs a positive headphone or line-out indication from Core Audio. Unclear or contradictory port information is treated as offline. A port change invalidates its independent output stream. If the last active wired output disappears during sync, AudioSync keeps the system tap muted while waiting for an output. Pause media before stopping sync to avoid playback on the system default. Disconnecting other kinds of outputs with no wired selection can release the tap when the group empties.
+
+## App mixer and sound
+
+**Apps** discovers Core Audio clients, groups helpers by their enclosing bundle and stores levels locally. Each adjusted app gets its own stereo tap. A residual tap excludes those processes and AudioSync. One private aggregate clocks the pairs. Its order and format are checked before use. Live replacements warm up without writing, then take over the single input timeline. Existing stems ramp changes over 8 ms. New clients can play through the residual until discovery and handoff. Protected audio, unidentifiable clients and shared browser processes limit separation. Run `.build/probe --apps` to check discovery counts without starting capture.
+
+**Sound** offers a global default and per-output overrides. Processing defaults to bypass. EQ and bass coefficients are computed outside the callback. Each output uses its own rate, state, stereo-linked peak limiter and a 12 ms transition when settings change. Music, Movie, Voice and Night are starting curves. Night lowers the sample peak ceiling from 0.98 to 0.32 while the preset curve and boost remain unchanged. The optional stereo headphone simulation uses opposite-ear filtering and short reflections. The direct path has no extra queue. Test and calibration tones bypass these effects. No driver, network service or sound menu changes are required.
 
 ## Build and run
 
@@ -26,7 +38,7 @@ make .build/probe .build/routecheck
 .build/routecheck --separate
 ```
 
-The first two commands use generated samples, including two hours of simulated clock drift in the long run. The probe creates and drops a private device without changing the default output. The routing checks use all connected Bluetooth outputs and open silent streams for a few seconds. Run them with the mixer stopped. Add `--tones` only for a brief audible channel check.
+The first two commands use simulated devices and generated samples, including two hours of simulated clock drift in the long run. Running `.build/probe` alone reads the device list and checks PCM formats. With `--group` it also creates and drops a private device for multiple outputs. The routing checks use all eligible connected outputs and open silent streams for a few seconds. Run them with the mixer stopped. Add `--tones` only for a brief audible channel check.
 
 For an external test of the system tap, start sync, lower speaker volume and run the following commands. Check for a waveform beside each unmuted output. Confirm sound at the physical speakers separately.
 
@@ -37,7 +49,7 @@ afplay .build/test-signal.wav
 
 ## Routing and limits
 
-The global process tap excludes this app and suppresses the original signal while being read. It feeds a three-second stereo ring in RAM. Output callbacks read a shared timeline with a 120 ms queue, linear sample-rate conversion and independent gain and delay. The private output aggregate uses the first selected available device as its clock. Devices with different active rates or failed aggregate routing use independent callbacks with bounded clock correction. AudioSync respects the current physical rates so it does not force a change to Audio MIDI Setup.
+The global process tap excludes this app and suppresses the original signal while being read. It feeds a three-second stereo ring in RAM. Output callbacks read a shared timeline with a 120 ms queue, linear sample-rate conversion and independent gain and delay. The private output aggregate uses the first selected available device as its clock. Groups with a built-in jack, different active rates or failed aggregate routing use independent callbacks with bounded clock correction. The renderer uses the preferred stereo channels for multichannel devices (fallback 1/2), clears unused channels and downmixes mono. It requires Float32 PCM streams. AudioSync respects the current physical rates so it does not force a change to Audio MIDI Setup.
 
 The microphone wizard uses a USB or built-in input in short capture windows. It correlates three chirps against the microphone signal and refuses measurements with more than 10 ms of variation. Apply saves one compatible group of room measurements. Verify performs a second walk with the new delays enabled. The user must carry the same microphone between listening positions. Changes in Bluetooth buffering or room position may require repeating this step.
 

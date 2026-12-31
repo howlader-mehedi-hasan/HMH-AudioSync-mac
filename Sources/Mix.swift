@@ -10,7 +10,43 @@ struct Room: Codable, Identifiable, Equatable {
     var manual: Double?
     var measured: Double?
     var measuredAt: Date?
+    var kind: OutputKind?
+    var tone: Tone?
+    func matches(_ device: Endpoint) -> Bool {
+        device.uid == id && device.kind == (kind ?? .bluetooth)
+    }
     var title: String { alias.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? name : alias }
+}
+
+enum Profile: String, CaseIterable {
+    case music = "Music", movie = "Movie", voice = "Voice", night = "Night"
+    var bands: [Double] {
+        switch self {
+        case .music: return [2,2,1,0,-1,0,1,1,2,1]
+        case .movie: return [3,3,1,-1,0,1,2,2,1,0]
+        case .voice: return [-8,-6,-4,-2,0,2,4,3,0,-2]
+        case .night: return [-9,-7,-5,-2,0,1,2,0,-3,-5]
+        }
+    }
+    var bass: Double { self == .movie ? 3 : self == .music ? 1.5 : 0 }
+}
+
+struct Tone: Codable, Equatable {
+    var balance = 0.0
+    var spatial: Double?
+    var profile: Profile? {
+        Profile.allCases.first { $0.bands == bands && $0.bass == bass && boost == 0 }
+    }
+    mutating func apply(_ preset: Profile) {
+        enabled=true
+        bands=preset.bands
+        bass=preset.bass
+        boost=0
+    }
+    var enabled = false
+    var boost = 0.0
+    var bass = 0.0
+    var bands = [Double](repeating:0,count:10)
 }
 
 struct Mix: Codable, Equatable {
@@ -18,16 +54,37 @@ struct Mix: Codable, Equatable {
     var muted = false
     var rooms: [Room] = []
     var micUID: String?
+    var tone: Tone?
+    var bypassAll: Bool?
+    func effectiveTone(_ room: Room) -> Tone {
+        var result=room.tone ?? tone ?? Tone()
+        // Headphone processing is local to a deliberately selected output.
+        result.spatial=room.tone?.spatial
+        if bypassAll == true { result.enabled=false }
+        return result
+    }
+    var apps: [String:AppLevel]?
+    var levels: [String:AppLevel] { apps ?? [:] }
+    mutating func setApp(_ key: String, _ level: AppLevel) {
+        var values = levels
+        values[key] = level == AppLevel() ? nil : level
+        apps = values
+    }
 
     mutating func discover(_ devices: [Endpoint]) {
-        for d in devices where d.speaker && !rooms.contains(where: { $0.id == d.uid }) {
+        for d in devices where d.speaker {
+            if let index = rooms.firstIndex(where: { $0.id == d.uid }) {
+                // Legacy rooms were Bluetooth-only. Don't transfer their selection across transports.
+                if rooms[index].kind == nil && d.kind == .bluetooth { rooms[index].kind = .bluetooth }
+                continue
+            }
             let n = rooms.filter { $0.name == d.name }.count + 1
             let duplicate = devices.filter { $0.speaker && $0.name == d.name }.count > 1 || n > 1
-            rooms.append(Room(id:d.uid, name:d.name, alias:duplicate ? "\(d.name) · \(n)" : d.name))
+            rooms.append(Room(id:d.uid, name:d.name, alias:duplicate ? "\(d.name) · \(n)" : d.name, kind:d.kind))
         }
     }
     func active(_ devices: [Endpoint]) -> [Endpoint] {
-        rooms.filter(\.selected).compactMap { room in devices.first { $0.speaker && $0.uid == room.id } }
+        rooms.filter(\.selected).compactMap { room in devices.first { room.matches($0) } }
     }
     func gain(_ room: Room) -> Double {
         muted || room.muted ? 0 : min(1,max(0,master))*min(1,max(0,room.volume))

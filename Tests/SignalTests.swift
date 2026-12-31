@@ -7,6 +7,25 @@ func endpoint(_ uid: String, _ latency: Double) -> Endpoint {
 
 @main struct SignalTests {
     static func main() throws {
+        let chrome = AudioApp.Client(object:11,bundle:"com.google.Chrome",name:"Chrome",playing:false)
+        let helper = AudioApp.Client(object:12,bundle:"com.google.Chrome.helper.renderer",name:"Chrome Helper",playing:true)
+        let spotify = AudioApp.Client(object:13,bundle:"com.spotify.client",name:"Spotify",playing:true)
+        let own = AudioApp.Client(object:14,bundle:"self",name:"Self",playing:true)
+        let apps = AudioApp.grouped([chrome,helper,spotify,own],excluding:14)
+        precondition(apps.count == 2 && apps[0].processes == [11,12] && apps[1].processes == [13])
+        var fixture = Mix()
+        fixture.setApp(apps[0].id, AppLevel(volume:0.4))
+        fixture.setApp(apps[1].id, AppLevel(muted:true))
+        precondition(AppPlan(apps,levels:fixture.levels).exclusions(14) == [14,11,12,13])
+        let paused = AudioApp.grouped([chrome],excluding:14,keeping:Set(fixture.levels.keys))
+        precondition(paused.count == 1 && paused[0].processes == [11])
+        let remaining = AudioApp.grouped([chrome,spotify],excluding:14)
+        precondition(AppPlan(remaining,levels:fixture.levels).exclusions(14) == [14,13])
+        fixture.setApp(apps[1].id,AppLevel())
+        precondition(AppPlan(apps,levels:fixture.levels).exclusions(14) == [14,11,12])
+        let savedApps = try JSONDecoder().decode(Mix.self,from:JSONEncoder().encode(fixture))
+        precondition(savedApps == fixture)
+        print("PASS: Chrome helper and Spotify fixtures, self exclusion, close/rejoin and saved gain")
         let all = [endpoint("1",123),endpoint("2",123),endpoint("3",94)]
         var m = Mix()
         m.discover(all)

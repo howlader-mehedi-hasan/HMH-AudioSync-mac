@@ -45,7 +45,7 @@ private struct RoomRow: View {
     @ObservedObject var app: Controller
     @Binding var room: Room
     var expanded: Bool { app.expandedRoom == room.id }
-    var endpoint: Endpoint? { app.connected.first { $0.uid==room.id } }
+    var endpoint: Endpoint? { app.connected.first { room.matches($0) } }
     var delay: Double { app.mix.delays(app.active)[room.id] ?? room.manual ?? 0 }
     var manual: Binding<Double> {
         Binding(get:{delay.rounded()},set:{room.manual=min(1000,max(0,$0.rounded()))})
@@ -66,12 +66,14 @@ private struct RoomRow: View {
                     Text(room.title).lineLimit(1).font(.system(size:14,weight:.semibold)).help(room.title)
                     HStack(spacing:5) {
                         Circle().fill(endpoint == nil ? Color.secondary:sea).frame(width:6,height:6)
+                        Text((room.kind ?? .bluetooth).rawValue)
+                        Text("·").accessibilityHidden(true)
                         Text(rowLabel).monospacedDigit()
                         if endpoint != nil,room.selected {
                             Text("·").accessibilityHidden(true)
                             Text(room.manual != nil ? "Manual":(app.calibrated ? "Calibrated":"Estimated"))
                         }
-                    }.font(.system(size:11)).foregroundStyle(.secondary)
+                    }.font(.system(size:11)).foregroundStyle(.secondary).lineLimit(1).minimumScaleFactor(0.82)
                 }
                 Spacer(minLength:0)
                 if app.sending.contains(room.id) {
@@ -115,12 +117,18 @@ private struct RoomRow: View {
                         Slider(value:manual,in:0...1000) { Text("Delay in milliseconds") }.labelsHidden()
                         Button("+10") { manual.wrappedValue=delay.rounded()+10 }
                     }
+                    Button("EQ and balance…") { app.soundID=room.id; app.tab="Sound" }
+                        .buttonStyle(.link)
                     if room.measured != nil {
                         Button("Use reported timing") { room.measured=nil; room.measuredAt=nil; room.manual=nil }
                             .buttonStyle(.link).help("Use device estimates for the group until all rooms are calibrated again")
                     }
                 } else if endpoint == nil {
-                    Button("Forget saved speaker") { let id=room.id; app.mix.rooms.removeAll { $0.id==id } }
+                    Button("Forget saved speaker") {
+                        let id=room.id
+                        if app.soundID==id { app.soundID="" }
+                        app.mix.rooms.removeAll { $0.id==id }
+                    }
                 } else {
                     Text("Select this speaker to adjust timing.").font(.caption).foregroundStyle(.secondary)
                 }
@@ -132,6 +140,32 @@ private struct RoomRow: View {
 }
 
 struct MixerView: View {
+    private var applications: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:14) {
+                if let text=app.appMessage { Text(text).foregroundStyle(.orange) }
+                Text(app.apps.isEmpty ? "Play audio in an app to see it here." : "App levels apply during sync. Adjusted apps can stay visible while paused.")
+                    .font(.callout).foregroundStyle(.secondary)
+                ForEach(app.apps) { client in
+                    let binding = Binding<AppLevel>(get:{ app.mix.levels[client.id] ?? AppLevel() },
+                                                    set:{ app.mix.setApp(client.id,$0) })
+                    VStack(alignment:.leading,spacing:8) {
+                        HStack {
+                            Text(client.name).font(.headline).lineLimit(1).help(client.id)
+                            Spacer()
+                            Button("Reset") { binding.wrappedValue=AppLevel() }
+                                .buttonStyle(.link).disabled(binding.wrappedValue == AppLevel())
+                        }
+                        Level(volume:binding.volume,muted:binding.muted,label:client.name)
+                    }.padding(12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
+                }
+                if !app.mix.levels.isEmpty {
+                    Button("Reset all app levels") { app.mix.apps=nil }
+                }
+            }.frame(maxWidth:.infinity,alignment:.leading)
+        }
+    }
+
     @ObservedObject var app: Controller
     let help: () -> Void
     private var settings: some View {
@@ -197,13 +231,13 @@ struct MixerView: View {
                     SmallButton("xmark","Dismiss") { app.notice=nil }
                 }
             } else if app.active.isEmpty && !app.connected.isEmpty {
-                Text("Select the speakers you want to hear together.").foregroundStyle(.secondary)
+                Text("Select one or more outputs, then start sync.").foregroundStyle(.secondary)
             }
         }.font(.callout).fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
     }
     private var picker: some View {
         HStack {
-            Text("Speakers").font(.system(size:16,weight:.semibold))
+            Text("Outputs").font(.system(size:16,weight:.semibold))
             Text("\(app.active.count) of \(app.connected.count) selected").font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !app.connected.isEmpty {
@@ -226,13 +260,13 @@ struct MixerView: View {
                 }.disabled(app.engine == nil || app.testing != nil || app.active.count < 2)
                 Button { app.rebuild() } label: {
                     Label("Re-Sync",systemImage:"arrow.triangle.2.circlepath").frame(maxWidth:.infinity)
-                }.disabled(app.engine == nil)
+                }.disabled(!app.requested || app.busy || app.active.isEmpty)
             }.buttonStyle(.bordered).controlSize(.large)
             if let e=app.engine {
                 HStack {
                     Text(String(format:"System audio  ·  %.1f kHz",e.rate/1000))
                     Spacer()
-                    Button("Test together") { e.ping(-2,delayed:true) }.buttonStyle(.link)
+                    Button("Test together") { e.ping(-2,when:ASClock()+0.20,count:1,delayed:true) }.buttonStyle(.link)
                         .disabled(app.testing != nil)
                 }.font(.caption).foregroundStyle(.secondary)
             } else {
@@ -245,14 +279,28 @@ struct MixerView: View {
             header
             master
             messages
+            Picker("Mixer",selection:$app.tab) {
+                Text("Outputs").tag("Outputs")
+                Text("Apps").tag("Apps")
+                Text("Sound").tag("Sound")
+            }.pickerStyle(.segmented).labelsHidden()
+            if app.tab == "Apps" { applications }
+            else if app.tab == "Sound" { SoundView(app:app) }
+            else { outputList }
+        }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
+            .background(.regularMaterial).tint(sea)
+            .sheet(isPresented:$app.wizard,onDismiss:{app.endWizard()}) { CalibrationView(app:app) }
+    }
+    private var outputList: some View {
+        VStack(spacing:12) {
             picker
             ScrollView {
                 VStack(spacing:9) {
                     if app.connected.isEmpty {
                         VStack(spacing:10) {
                             Image(systemName:"hifispeaker.2").font(.system(size:34)).foregroundStyle(sea)
-                            Text("No Bluetooth speakers online").font(.headline)
-                            Text("Connect a speaker in Bluetooth Settings. Your saved rooms will reappear here.")
+                            Text("No external outputs online").font(.headline)
+                            Text("Connect a Bluetooth speaker, HDMI or DisplayPort monitor, USB audio device or 3.5 mm headphones.")
                                 .foregroundStyle(.secondary).multilineTextAlignment(.center)
                             Button("Open Bluetooth Settings") { openSettings("com.apple.BluetoothSettings") }
                         }.frame(maxWidth:.infinity).padding(.vertical,24)
@@ -261,9 +309,7 @@ struct MixerView: View {
                 }.padding(.horizontal,1)
             }.scrollBounceBehavior(.basedOnSize)
             footer
-        }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
-            .background(.regularMaterial).tint(sea)
-            .sheet(isPresented:$app.wizard,onDismiss:{app.endWizard()}) { CalibrationView(app:app) }
+        }
     }
 }
 

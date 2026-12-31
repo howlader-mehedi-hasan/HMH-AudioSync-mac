@@ -31,7 +31,10 @@ void ASChirp(float *dst, uint32_t n, double rate) {
     for (unsigned i=0; i<n; ++i) dst[i]=chirp(i/rate);
 }
 
+#include "DSP.hpp"
+
 struct Room {
+    ToneDSP tone;
     atomic<float> level{0};
     atomic<double> delay{0};
     atomic<double> lastSignal{0};
@@ -73,6 +76,10 @@ void ASSet(ASBus *b, unsigned idx, float gain, double ms) {
     if (idx>=b->rooms.size()) return;
     b->rooms[idx].level.store(isfinite(gain) ? clamp(gain,0.f,1.f):0);
     b->rooms[idx].delay.store(isfinite(ms) ? clamp(ms,0.,1000.)*.001:0);
+}
+void ASSetTone(ASBus *b,unsigned index,double rate,bool enabled,float boost,float bass,const float *db,float balance,bool night,float intensity) {
+    if (index<b->rooms.size() && db && rate>=8000 && rate<=192000)
+        b->rooms[index].tone.publish(rate,enabled,boost,bass,db,balance,night,intensity);
 }
 void ASCalibrating(ASBus *b, bool enabled) { b->test=-1; b->calibration=enabled; }
 void ASPing(ASBus *b, int room, double when, int count, bool delayed) {
@@ -131,11 +138,20 @@ struct Stream {
         return AudioDeviceStart(id,proc);
     }
 };
+struct Stem {
+    atomic<float> target{1};
+    float gain=1, goal=1;
+    Lane l,r;
+};
 struct ASRoute: Stream {
+    vector<Stem> stems;
+    atomic<bool> waiting{false};
     ASBus &bus;
     double rate, cursor=0;
     unsigned first;
     vector<unsigned> widths;
+    vector<pair<unsigned,unsigned>> pairs;
+    atomic<bool> invalidated{false};
     atomic<U64> frames{0};
     atomic<unsigned> resets{0};
     bool locked=false;
@@ -144,11 +160,29 @@ struct ASRoute: Stream {
         Lane l=lane(in,0),r=lane(in,1);
         if (!l.frames) return;
         if (!r.frames) r=l;
+        unsigned channel=2;
+        for (auto &stem:stems) {
+            stem.l=lane(in,channel++);
+            stem.r=lane(in,channel++);
+            if (stem.l.frames!=l.frames || stem.r.frames!=l.frames) return;
+            stem.goal=stem.target.load(memory_order_relaxed);
+            if (!frames.load(memory_order_relaxed)) stem.gain=stem.goal;
+        }
+        if (waiting.load()) { frames.fetch_add(l.frames); return; }
+        const float slew=1.f/float(rate*.008);
         U64 end=bus.written.load(memory_order_relaxed);
         float peak=0;
         for (unsigned i=0;i<l.frames;++i) {
             Stereo s{l.get(i),r.get(i)};
             if (!isfinite(s.l) || !isfinite(s.r)) s={};
+            for (auto &stem:stems) {
+                stem.gain+=clamp(stem.goal-stem.gain,-slew,slew);
+                float left=stem.l.get(i), right=stem.r.get(i);
+                if (isfinite(left) && isfinite(right)) {
+                    s.l+=left*stem.gain;
+                    s.r+=right*stem.gain;
+                }
+            }
             peak=max(peak,max(abs(s.l),abs(s.r)));
             bus.ring[end++%bus.size].store(pack(s),memory_order_relaxed);
         }
@@ -160,6 +194,13 @@ struct ASRoute: Stream {
         frames.fetch_add(l.frames,memory_order_relaxed);
     }
     void output(AudioBufferList *out, double now) {
+        // Silence unused HDMI/USB channels and any invalidated jack route, including test tones.
+        if (!out) return;
+        for (unsigned j=0;j<out->mNumberBuffers;++j) {
+            auto &buf=out->mBuffers[j];
+            if (buf.mData) memset(buf.mData,0,buf.mDataByteSize);
+        }
+        if (invalidated.load()) return;
         const unsigned n=lane(out,0).frames;
         if (!n) return;
         // A single producer publishes this frame/host-time pair. Never wait on the audio thread.
@@ -187,10 +228,12 @@ struct ASRoute: Stream {
         for (unsigned j=0; j<widths.size(); ++j) {
             unsigned index=first+j;
             Room &room=bus.rooms[index];
-            Lane l=lane(out,channel), r=widths[j]>1 ? lane(out,channel+1):Lane{};
+            auto [leftIndex,rightIndex]=pairs[j];
+            Lane l=lane(out,channel+leftIndex), r=widths[j]>1 ? lane(out,channel+rightIndex):Lane{};
             channel+=widths[j];
             if (!l.frames || (widths[j]>1 && !r.frames)) return;
             const float gain=room.level.load();
+            bool effects=!measuring && room.tone.begin(rate);
             const double delay=room.delay.load();
             float peak=0;
             if (!frames.load()) room.current=room.next=delay;
@@ -204,15 +247,18 @@ struct ASRoute: Stream {
                     if (room.fade<1) s=blend(s,bus.read(pos-room.next*bus.rate,end),room.fade);
                 }
                 if (room.fade<1 && (room.fade+=slew)>=1) room.current=room.next;
+                s.l*=room.gain; s.r*=room.gain;
+                if (effects) s=room.tone.tick(s);
+                if (room.gain==0) s={};
                 if (int(index)==ping || ping==-2) {
                     double t=now+i/rate-when-(delayed?delay:0);
                     int k=int(floor(t/1.70));
                     if (k>=0 && k<times) {
-                        float v=chirp(t-k*1.70)*.32f;
+                        float v=chirp(t-k*1.70)*.32f*room.gain;
                         s.l+=v; s.r+=v;
                     }
                 }
-                float left=clamp(room.gain*s.l,-1.f,1.f), right=clamp(room.gain*s.r,-1.f,1.f);
+                float left=clamp(s.l,-1.f,1.f), right=clamp(s.r,-1.f,1.f);
                 if (widths[j]==1) {
                     float mono=(left+right)*.5f;
                     l.put(i,mono); peak=max(peak,abs(mono));
@@ -235,13 +281,31 @@ static OSStatus routeIO(AudioDeviceID,const AudioTimeStamp *now,const AudioBuffe
     return noErr;
 }
 ASRoute *ASInput(ASBus *b) { return new ASRoute(*b,b->rate,0); }
+void ASPrepareInput(ASRoute *r,unsigned count,bool waiting) {
+    vector<Stem>(count).swap(r->stems);
+    r->waiting=waiting;
+}
+void ASAppGain(ASRoute *r,unsigned index,float gain) {
+    if (index<r->stems.size()) r->stems[index].target=isfinite(gain)?clamp(gain,0.f,1.f):0;
+}
+void ASActivateInput(ASRoute *r) { r->waiting=false; }
 ASRoute *ASOutput(ASBus *b, double rate, unsigned first, unsigned n, const unsigned *widths) {
     if (!n || first+n>b->rooms.size() || !(rate>=8000 && rate<=192000)) return nullptr;
-    for (unsigned i=0;i<n;++i) if (widths[i]!=1 && widths[i]!=2) return nullptr;
+    for (unsigned i=0;i<n;++i) if (!widths[i]) return nullptr;
     auto route=new ASRoute(*b,rate,first);
     route->widths.assign(widths,widths+n);
+    for (auto width:route->widths) route->pairs.emplace_back(0,width>1?1:0);
     return route;
 }
+bool ASSetPair(ASRoute *r, unsigned room, unsigned left, unsigned right) {
+    if (r->proc || room>=r->widths.size()) return false;
+    auto width=r->widths[room];
+    if (left>=width || right>=width || (width>1 && left==right)) return false;
+    r->pairs[room]={left,right};
+    return true;
+}
+void ASInvalidate(ASRoute *r) { r->invalidated=true; }
+bool ASInvalidated(ASRoute *r) { return r->invalidated.load(); }
 OSStatus ASStart(ASRoute *r,AudioDeviceID device) { return r->open(device,routeIO,r,!r->widths.empty()); }
 void ASClose(ASRoute *r) { if (r) { r->close(); delete r; } }
 U64 ASFrames(ASRoute *r) { return r->frames.load(); }

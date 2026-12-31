@@ -1,55 +1,82 @@
 import CoreAudio
 import Foundation
 
-extension HAL {
-    static func checkPCM(_ id: AudioObjectID, _ scope: UInt32, rate: Double, channels: Int) throws {
-        let formats = streams(id, scope)
-        guard (8000...192000).contains(rate), channels > 0,
-              formats.reduce(0, { $0 + Int($1.mChannelsPerFrame) }) == channels,
-              formats.allSatisfy({ $0.mFormatID == kAudioFormatLinearPCM &&
-                  $0.mFormatFlags & kAudioFormatFlagIsFloat != 0 && $0.mBitsPerChannel == 32 &&
-                  $0.mSampleRate == rate && $0.mBytesPerFrame == 4 * $0.mChannelsPerFrame }) else {
-            throw AudioFailure("Audio format changed or is unsupported. Check Audio MIDI Setup and retry.")
+// A port change can reuse the same device ID. Silence the render callback on
+// notification, without waiting for the picker refresh or querying HAL in audio I/O.
+private final class JackWatch {
+    private let queue = DispatchQueue(label:"site.howlader.AudioSync.jack")
+    private final class Gate { var route: OpaquePointer? }
+    private let gate = Gate()
+    private var watched: [(AudioObjectID, AudioObjectPropertyAddress)] = []
+    private lazy var invalidate: AudioObjectPropertyListenerBlock = { [gate] _,_ in
+        if let route = gate.route { ASInvalidate(route) }
+    }
+    init(_ device: Endpoint, route: OpaquePointer) throws {
+        gate.route = route
+        let id = device.object
+        var keys = [(id, HAL.address(kAudioDevicePropertyDeviceIsAlive)),
+                    (id, HAL.address(kAudioDevicePropertyDataSource, HAL.output)),
+                    (id, HAL.address(kAudioDevicePropertyJackIsConnected, HAL.output)),
+                    (id, HAL.address(kAudioDevicePropertyStreams, HAL.output))]
+        for stream in HAL.ids(id,kAudioDevicePropertyStreams,HAL.output) {
+            keys.append((stream,HAL.address(kAudioStreamPropertyTerminalType)))
         }
-    }
-}
-
-private final class Tap {
-    var id = AudioObjectID(0)
-    var source: PrivateDevice?
-    var rate = 0.0
-
-    init() throws {
-        let description = CATapDescription(stereoGlobalTapButExcludeProcesses: [try HAL.ourProcess()])
-        description.name = "HMH AudioSync • System audio"
-        description.uuid = UUID()
-        description.isPrivate = true
-        description.muteBehavior = .mutedWhenTapped
-        try requireAudio(AudioHardwareCreateProcessTap(description, &id), "Allow System Audio Recording in Privacy & Security")
-        let uid = HAL.string(id, kAudioTapPropertyUID) ?? description.uuid.uuidString
-        let sub: [String: Any] = [kAudioSubTapUIDKey: uid, kAudioSubTapDriftCompensationKey: true]
-        let agg = try PrivateDevice([kAudioAggregateDeviceTapListKey: [sub],
-                                     kAudioAggregateDeviceTapAutoStartKey: false])
-        source = agg
-        for _ in 0..<40 {
-            rate = HAL.value(agg.id, kAudioDevicePropertyNominalSampleRate, 0.0)
-            if rate > 0 && HAL.channels(agg.id, HAL.input) == 2 { break }
-            Thread.sleep(forTimeInterval: 0.02)
+        for (object, key) in keys {
+            var address = key
+            guard AudioObjectHasProperty(object,&address) else { continue }
+            try requireAudio(AudioObjectAddPropertyListenerBlock(object,&address,queue,invalidate),
+                             "Monitor headphone output")
+            watched.append((object,key))
         }
-        try HAL.checkPCM(agg.id, HAL.input, rate: rate, channels: 2)
+        guard let current = HAL.device(id), current.uid == device.uid, current.kind == .wired,
+              current.jack == device.jack else { throw AudioFailure("Headphone output changed. Reconnect and retry.") }
     }
-    deinit {
-        source = nil
-        if id != 0 { AudioHardwareDestroyProcessTap(id) }
+    func stop() {
+        for (object,key) in watched {
+            var address = key
+            AudioObjectRemovePropertyListenerBlock(object,&address,queue,invalidate)
+        }
+        watched.removeAll()
+        queue.sync { gate.route = nil }
     }
+    deinit { if !watched.isEmpty { stop() } }
 }
 
 final class Engine {
     private(set) var speakers: [Endpoint]
     private var tap: Tap?
     private var group: PrivateDevice?
-    private var capture: OpaquePointer?
+    private var warming: Tap?
+    var appPlan: AppPlan { tap?.plan ?? AppPlan() }
+    func updateApps(_ levels: [String:AppLevel]) {
+        tap?.update(levels)
+        warming?.update(levels)
+    }
+    func cancelWarmup() { warming?.stop(); warming=nil }
+    @MainActor func install(_ candidate: Tap, levels: [String:AppLevel]) async throws {
+        guard let bus, candidate.rate == rate else { throw AudioFailure("Capture format changed.") }
+        warming = candidate
+        defer {
+            if warming === candidate { candidate.stop(); warming=nil }
+        }
+        try candidate.start(bus,levels:levels,waiting:true)
+        for _ in 0..<60 {
+            try Task.checkCancellation()
+            guard warming === candidate else { throw CancellationError() }
+            if candidate.ready {
+                tap?.stop()
+                candidate.activate()
+                tap=candidate
+                warming=nil
+                return
+            }
+            try await Task.sleep(nanoseconds:10_000_000)
+        }
+        throw AudioFailure("No audio callback for this app mix.")
+    }
     private var outputs = [OpaquePointer]()
+    private var watches = [JackWatch]()
+    var routeChanged: Bool { outputs.contains { ASInvalidated($0) } }
     private var bus: OpaquePointer?
     private(set) var independent = false
     var rate: Double { tap?.rate ?? speakers.first?.rate ?? 0 }
@@ -64,17 +91,14 @@ final class Engine {
         return Set(speakers.indices.compactMap { ASLastSignal(bus,UInt32($0)) > cutoff ? speakers[$0].uid : nil })
     }
 
-    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false) throws {
+    init(_ devices: [Endpoint], systemAudio: Bool = true, separate: Bool = false, plan: AppPlan = AppPlan(), levels: [String:AppLevel] = [:]) throws {
         speakers = devices
-        if systemAudio { tap = try Tap() }
+        if systemAudio { tap = try Tap(plan) }
         guard let mixer = ASCreate(rate, UInt32(speakers.count)) else { throw AudioFailure("Unsupported audio rate.") }
         bus = mixer
         do {
             try connect(devices, separate: separate)
-            if let source = tap?.source, let input = ASInput(mixer) {
-                capture = input
-                try requireAudio(ASStart(input, source.id), "Start system audio. Check System Audio Recording permission")
-            }
+            try tap?.start(mixer,levels:levels,waiting:false)
         } catch {
             close()
             throw error
@@ -82,17 +106,20 @@ final class Engine {
     }
 
     func connect(_ devices: [Endpoint], separate: Bool) throws {
-        guard !devices.isEmpty, devices.allSatisfy({ $0.speaker && (1...2).contains($0.outputs) }) else {
-            throw AudioFailure("Choose a connected Bluetooth audio output.")
+        guard !devices.isEmpty, devices.allSatisfy({ device in
+            guard device.speaker, let now = HAL.device(device.object) else { return false }
+            return now.uid == device.uid && now.kind == device.kind && now.outputs == device.outputs
+        }) else {
+            throw AudioFailure("Audio output changed. Check the connection and retry.")
         }
-        if !outputs.isEmpty {
+        if !outputs.isEmpty || speakers.isEmpty {
             // Keep the muted system tap alive across route changes so the original never leaks through.
             closeOutputs()
             ASResize(bus,UInt32(devices.count))
         }
         speakers=devices
         independent=false
-        if !separate && devices.count > 1 {
+        if !separate && devices.count > 1 && !devices.contains(where: { $0.kind == .wired }) {
             do {
                 let agg = try PrivateDevice.outputs(devices)
                 group = agg
@@ -115,11 +142,20 @@ final class Engine {
             throw AudioFailure("Unsupported channel layout.")
         }
         outputs.append(out)
+        for (index,device) in devices.enumerated() {
+            let pair = device.pair
+            guard ASSetPair(out,UInt32(index),pair[0],pair[1]) else { throw AudioFailure("Invalid stereo pair.") }
+            if device.kind == .wired { watches.append(try JackWatch(device,route:out)) }
+        }
         try requireAudio(ASStart(out, id), "Open \(devices[0].name) for playback")
     }
 
     func set(_ index: Int, gain: Double, delay: Double) {
         if let bus { ASSet(bus, UInt32(index), Float(gain), delay) }
+    }
+    func setEffects(_ index: Int, enabled: Bool, boost: Float, bass: Float, bands: [Float], balance: Float, night: Bool, intensity: Float) {
+        guard let bus, speakers.indices.contains(index), bands.count == 10 else { return }
+        ASSetTone(bus,UInt32(index),speakers[index].rate,enabled,boost,bass,bands,balance,night,speakers[index].supportsHeadphones ? intensity : 0)
     }
     func ping(_ index: Int, when: Double = ASClock()+0.20, count: Int = 1, delayed: Bool = false) {
         if let bus { ASPing(bus, Int32(index), when, Int32(count), delayed) }
@@ -128,13 +164,21 @@ final class Engine {
         if let bus { ASCalibrating(bus, enabled) }
     }
     private func closeOutputs() {
+        for route in outputs { ASInvalidate(route) }
+        for watch in watches { watch.stop() }
+        watches.removeAll()
         for route in outputs { ASClose(route) }
         outputs.removeAll()
         group = nil
     }
+    func park() {
+        closeOutputs()
+        speakers = []
+    }
     func close() {
-        if let capture { ASClose(capture) }
-        capture = nil
+        warming?.stop()
+        warming=nil
+        tap?.stop()
         closeOutputs()
         tap = nil
         if let bus { ASDestroy(bus) }

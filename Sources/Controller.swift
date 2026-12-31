@@ -2,28 +2,104 @@ import AppKit
 import AVFoundation
 import SwiftUI
 
+protocol Playback: AnyObject {
+    var speakers: [Endpoint] { get }
+    var rate: Double { get }
+    var level: Float { get }
+    var captured: UInt64 { get }
+    var frames: [UInt64] { get }
+    var resets: UInt32 { get }
+    var mode: String { get }
+    var sending: Set<String> { get }
+    var independent: Bool { get }
+    var routeChanged: Bool { get }
+    func connect(_ devices: [Endpoint], separate: Bool) throws
+    func set(_ index: Int, gain: Double, delay: Double)
+    func setTone(_ index: Int, tone: Tone)
+    func ping(_ index: Int, when: Double, count: Int, delayed: Bool)
+    func calibration(_ enabled: Bool)
+    func park()
+    func close()
+}
+
+extension Engine: Playback {
+    func setTone(_ index: Int, tone: Tone) {
+        setEffects(index, enabled:tone.enabled, boost:Float(tone.boost), bass:Float(tone.bass), bands:tone.bands.map(Float.init), balance:Float(tone.balance), night:tone.profile == .night, intensity:Float(tone.spatial ?? 0))
+    }
+}
+
 @MainActor final class Controller: ObservableObject {
+    private let defaults: UserDefaults?
+    private let observe: Bool
+    private let inventory: () -> [Endpoint]
+    private let openPlayback: ([Endpoint], Bool, AppPlan, [String:AppLevel]) throws -> Playback
+    private var parked: Playback?
     @Published var mix: Mix {
         didSet {
             guard mix != oldValue else { return }
             if let data = try? JSONEncoder().encode(mix) {
-                UserDefaults.standard.set(data,forKey:"AudioSync.mix")
+                defaults?.set(data,forKey:"AudioSync.mix")
             }
-            updateLevels()
+            updateLevels(previousMix:oldValue)
+            if mix.apps != oldValue.apps { syncApps() }
             if mix.rooms.filter(\.selected).map(\.id) != oldValue.rooms.filter(\.selected).map(\.id) {
                 if requested { rebuild() }
             }
         }
     }
+    @Published private(set) var apps: [AudioApp] = []
+    @Published private(set) var appMessage: String?
+    private var preparing: AppPlan?
+    private var appTask: Task<Void,Never>?
+    private func cancelApps() {
+        appTask?.cancel()
+        appTask=nil
+        preparing=nil
+        (engine as? Engine)?.cancelWarmup()
+        appMessage=nil
+    }
+    func refreshApps() {
+        guard observe else { return }
+        setApps(AudioApp.live(keeping:Set(mix.levels.keys)))
+    }
+    func setApps(_ live: [AudioApp]) {
+        if live != apps { apps=live; syncApps() }
+    }
+    private func syncApps() {
+        guard let e=engine as? Engine else { return }
+        e.updateApps(mix.levels)
+        let plan = AppPlan(apps,levels:mix.levels)
+        guard plan != preparing else { return }
+        cancelApps()
+        guard e.appPlan != plan else { return }
+        preparing=plan
+        appMessage="Connecting app audio…"
+        appTask = Task {
+            do {
+                try await Task.sleep(nanoseconds:100_000_000)
+                let candidate = try await Task.detached { try Tap(plan) }.value
+                try Task.checkCancellation()
+                guard engine === e else { return }
+                try await e.install(candidate,levels:mix.levels)
+                appMessage=nil
+            } catch {
+                guard !Task.isCancelled else { return }
+                appMessage="App mix unchanged. Retry with Re-Sync. " + error.localizedDescription
+            }
+            preparing=nil
+        }
+    }
     @Published private(set) var devices = [Endpoint]()
     @Published private(set) var requested = false
     @Published private(set) var busy = false
-    @Published private(set) var engine: Engine?
+    @Published private(set) var engine: Playback?
     @Published private(set) var quiet = false
     @Published private(set) var sending: Set<String> = []
     @Published private(set) var testing: String?
     @Published var error: String?
     @Published var notice: String?
+    @Published var tab = "Outputs"
+    @Published var soundID = ""
     @Published var wizard = false
     @Published var expandedRoom: String?
     @Published var countdown = 15
@@ -49,6 +125,7 @@ import SwiftUI
     private var stableTicks = 0
 
     var active: [Endpoint] { mix.active(devices) }
+    private var wiredSelected: Bool { mix.rooms.contains { $0.selected && $0.kind == .wired } }
     var microphones: [Endpoint] { devices.filter(\.mic) }
     var mic: Endpoint? {
         microphones.first { $0.uid == mix.micUID } ?? microphones.first { $0.name == "BY-V20" } ?? microphones.first
@@ -59,21 +136,30 @@ import SwiftUI
     var status: String {
         if busy { return "Connecting…" }
         if engine != nil { return "Sync active" }
-        if requested { return "Waiting for speakers" }
+        if requested { return "Waiting for outputs" }
         return "Standby"
     }
     var outputID: UInt32 { HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0)) }
 
-    init() {
-        let saved = UserDefaults.standard.data(forKey:"AudioSync.mix")
+    init(defaults: UserDefaults? = .standard, inventory: @escaping () -> [Endpoint] = HAL.devices,
+         observe: Bool = true,
+         openPlayback: @escaping ([Endpoint], Bool, AppPlan, [String:AppLevel]) throws -> Playback = { try Engine($0,separate:$1,plan:$2,levels:$3) }) {
+        self.observe=observe
+        self.defaults=defaults
+        self.inventory=inventory
+        self.openPlayback=openPlayback
+        let saved = defaults?.data(forKey:"AudioSync.mix")
         mix = saved.flatMap { try? JSONDecoder().decode(Mix.self,from:$0) } ?? Mix()
         refresh()
+        guard observe else { return }
+        refreshApps()
         var tick = 0
         timer = Timer.scheduledTimer(withTimeInterval:0.4,repeats:true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
                 tick = (tick+1)%5
-                if tick == 0 { self.refresh() }
+                if !self.sleeping && (tick == 0 || (tick == 2 && !self.mix.levels.isEmpty)) { self.refreshApps() }
+                if tick == 0 || self.engine?.routeChanged == true { self.refresh() }
                 let signal = self.engine?.sending ?? []
                 if signal != self.sending { self.sending = signal }
             }
@@ -82,13 +168,14 @@ import SwiftUI
         center.addObserver(self,selector:#selector(sleepNow),name:NSWorkspace.willSleepNotification,object:nil)
         center.addObserver(self,selector:#selector(wakeUp),name:NSWorkspace.didWakeNotification,object:nil)
     }
-    @objc private func sleepNow() {
+    @objc func sleepNow() {
         sleeping=true
         testSession?.cancel()
         rebuild()
     }
-    @objc private func wakeUp() {
+    @objc func wakeUp() {
         sleeping=false
+        refreshApps()
         refresh()
         if requested && !busy { rebuild() }
     }
@@ -96,7 +183,7 @@ import SwiftUI
     func refresh() {
         guard !sleeping && !busy else { return }
         let prior = active
-        let now = HAL.devices().filter { $0.speaker || $0.mic }
+        let now = inventory().filter { $0.speaker || $0.mic }
         if now != devices {
             devices = now
             mix.discover(now)
@@ -106,7 +193,7 @@ import SwiftUI
             }
         }
         guard requested else { return }
-        if active != prior || (engine != nil && outputID != baselineOutput) {
+        if active != prior || engine?.routeChanged == true || (engine != nil && outputID != baselineOutput) {
             notice = "Audio route changed. Check timing again after reconnecting."
             retries = 0
             rebuild()
@@ -123,7 +210,7 @@ import SwiftUI
                 rebuild(separate:true,replaceTap:inputStopped)
             } else {
                 stop()
-                error = "No steady audio stream. Check Bluetooth and System Audio Recording permission, then start again."
+                error = "No steady audio stream. Check output connections and System Audio Recording permission, then start again."
             }
             return
         }
@@ -140,6 +227,7 @@ import SwiftUI
         guard !active.isEmpty else { return }
         notice=nil
         retries=0
+        refreshApps()
         requested=true
         rebuild()
     }
@@ -149,6 +237,7 @@ import SwiftUI
         rebuild()
     }
     func rebuild(separate: Bool = false, replaceTap: Bool = false) {
+        cancelApps()
         endWizard()
         pending?.cancel()
         testSession?.cancel()
@@ -160,12 +249,24 @@ import SwiftUI
         stableTicks=0
         lastCapture=0
         lastResets=0
-        let current=engine
+        let current=engine ?? parked
+        parked=nil
         engine=nil
         sending=[]
         let list = active
-        guard requested && !sleeping && !list.isEmpty else { current?.close(); return }
+        guard requested && !sleeping else { current?.close(); return }
+        guard !list.isEmpty else {
+            // Releasing the muted tap on unplug could expose playback on Mac speakers.
+            if let current, wiredSelected {
+                current.park()
+                parked=current
+                notice="Headphones disconnected. Audio held until an output returns or you stop sync."
+            } else { current?.close() }
+            return
+        }
         busy=true
+        let openPlayback = self.openPlayback
+        let levels=mix.levels, plan=AppPlan(apps,levels:mix.levels)
         let previousTask = pending
         pending = Task {
             await previousTask?.value
@@ -178,28 +279,41 @@ import SwiftUI
                         return current
                     }
                     current?.close()
-                    return try Engine(list,separate:separate)
+                    return try openPlayback(list,separate,plan,levels)
                 }.value
                 guard !Task.isCancelled else { newEngine.close(); return }
                 baselineOutput=outputID
                 engine=newEngine
                 updateLevels()
+                syncApps()
                 busy=false
                 if list.count>1 && newEngine.independent { notice = "Independent outputs · clock correction on" }
             } catch {
-                current?.close()
-                guard !Task.isCancelled else { return }
+                guard !Task.isCancelled else { current?.close(); return }
                 busy=false
+                // An unplug during the async reconnect can invalidate its device snapshot.
+                // Keep the existing tap muted while we re-read the available outputs.
+                if let current, !replaceTap, wiredSelected {
+                    current.park()
+                    parked=current
+                    self.error="Audio held. Check the output and retry Re-Sync. \(error.localizedDescription)"
+                    refresh()
+                    return
+                }
+                current?.close()
                 requested=false
                 self.error=error.localizedDescription
             }
         }
     }
-    func updateLevels() {
+    func updateLevels(previousMix: Mix? = nil) {
         guard let engine else { return }
         let ds=mix.delays(engine.speakers)
         for (i,d) in engine.speakers.enumerated() {
             if let room=mix.rooms.first(where:{ $0.id == d.uid }) {
+                let tone = mix.effectiveTone(room)
+                let prior = previousMix.flatMap { old in old.rooms.first { $0.id == d.uid }.map { old.effectiveTone($0) } }
+                if prior != tone { engine.setTone(i,tone:tone) }
                 engine.set(i,gain:mix.gain(room),delay:ds[d.uid] ?? 0)
             }
         }
@@ -207,7 +321,7 @@ import SwiftUI
     func test(_ uid: String) {
         guard testing == nil, !busy, !wizard,
               let room=mix.rooms.first(where: { $0.id == uid }),
-              let d=devices.first(where: { $0.uid == uid }) else { return }
+              let d=devices.first(where: { room.matches($0) }) else { return }
         error=nil
         let gain=mix.gain(room)
         guard gain>0 else { error="Unmute and raise the level to test this speaker."; return }
@@ -216,7 +330,7 @@ import SwiftUI
             defer { testing=nil }
             do {
                 if let e=engine, let index=e.speakers.firstIndex(where:{ $0.uid==uid }) {
-                    e.ping(index)
+                    e.ping(index,when:ASClock()+0.20,count:1,delayed:false)
                     try await Task.sleep(nanoseconds:800_000_000)
                 } else {
                     let tmp=try Engine([d],systemAudio:false)
