@@ -42,9 +42,9 @@ check: .build/rendertests .build/signaltests .build/routingtests .build/dsptests
 	swift -module-cache-path .build/modules $<
 	iconutil -c icns .build/AudioSync.iconset -o $@
 
-.build/tapcheck: Tools/TapCheck.swift Tools/CheckRender.cpp Tools/CheckRender.h Sources/SystemOutput.swift Sources/Devices.swift Sources/Group.swift Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
+.build/tapcheck: Tools/TapCheck.swift Tools/CheckRender.cpp Tools/CheckRender.h Sources/AppAudio.swift Sources/Mix.swift Sources/SystemOutput.swift Sources/Devices.swift Sources/Group.swift Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
 	clang++ $(CXXFLAGS) -c Tools/CheckRender.cpp -o .build/CheckRender.o
-	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 -import-objc-header Tools/CheckRender.h Sources/SystemOutput.swift Sources/Devices.swift Sources/Group.swift Tools/TapCheck.swift .build/CheckRender.o -lc++ -o $@
+	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 -import-objc-header Tools/CheckRender.h Sources/AppAudio.swift Sources/Mix.swift Sources/SystemOutput.swift Sources/Devices.swift Sources/Group.swift Tools/TapCheck.swift .build/CheckRender.o -lc++ -o $@
 
 .build/systemcheck: Sources/Devices.swift Sources/SystemOutput.swift Tools/SystemCheck.swift | .build
 	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 $^ -o $@

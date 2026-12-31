@@ -16,6 +16,34 @@ func endpoint(_ uid: String, _ latency: Double) -> Endpoint {
         precondition(!metered.guarded && metered.exclusions(14)==[14,11,12,13])
         precondition(metered.matrix(InputMix(defaults:["speaker"],levels:[:]),devices:[endpoint("speaker",10)]) == [1,1,1])
         print("PASS: unity app meters group helpers, exclude self and keep residual playback")
+        let four=["M4-A","M4-B","HDMI","Internal"].map { endpoint($0,20) }
+        var legacyGroup=Mix()
+        legacyGroup.discover(four)
+        for i in legacyGroup.rooms.indices { legacyGroup.rooms[i].selected=true }
+        legacyGroup.setApp(apps[0].id,AppLevel(volume:0.7,outputs:["M4-A","M4-B"]))
+        legacyGroup.allAppsTogether=false
+        func matrix(_ value:Mix) -> [UInt8] {
+            AppPlan([apps[0]],levels:value.inputMix.levels,meterAll:true).matrix(value.inputMix,devices:four)
+        }
+        precondition(matrix(legacyGroup)==[0,1,0,1,0,0,0,0])
+        var upgraded=legacyGroup
+        upgraded.prepareForLaunch(four)
+        precondition(matrix(upgraded)==Array(repeating:1,count:8))
+        precondition(upgraded.inputMix.levels[apps[0].id]?.gain==0.7 && upgraded.levels==legacyGroup.levels)
+        upgraded.allAppsTogether=false
+        var restarted=try JSONDecoder().decode(Mix.self,from:JSONEncoder().encode(upgraded))
+        restarted.prepareForLaunch(four)
+        precondition(matrix(restarted)==matrix(legacyGroup))
+        for targets:Set<String> in [[],["M4-A","unavailable"],["outside"]] {
+            var special=legacyGroup
+            special.setApp(apps[0].id,AppLevel(outputs:targets))
+            special.prepareForLaunch(four)
+            precondition(special.hasRoutes)
+        }
+        var missing=legacyGroup
+        missing.prepareForLaunch(Array(four.dropFirst()))
+        precondition(missing.hasRoutes)
+        print("PASS: v2.4 two-of-four route reproduced, upgraded, restored once, silent and offline routes preserved")
         precondition(apps.count == 2 && apps[0].processes == [11,12] && apps[1].processes == [13])
         var fixture = Mix()
         fixture.setApp(apps[0].id, AppLevel(volume:0.4))

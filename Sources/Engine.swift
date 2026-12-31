@@ -74,7 +74,9 @@ final class Engine {
     private var warming: Tap?
     var appPlan: AppPlan { tap?.plan ?? AppPlan() }
     func hold() { if let bus { ASHold(bus) } }
-    func updateApps(_ mix: InputMix) {
+    func updateApps(_ mix: InputMix, plan:AppPlan) {
+        tap?.reuseLayout(plan)
+        warming?.reuseLayout(plan)
         tap?.update(mix,devices:speakers)
         warming?.update(mix,devices:speakers)
     }

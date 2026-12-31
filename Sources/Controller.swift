@@ -70,8 +70,8 @@ extension Engine: Playback {
     }
     private func syncApps(force: Bool = false) {
         guard let e=engine as? Engine else { return }
-        e.updateApps(mix.inputMix)
         let plan = AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
+        e.updateApps(mix.inputMix,plan:plan)
         guard plan != preparing else { return }
         cancelApps()
         guard force || e.appPlan != plan else { return }
@@ -124,6 +124,23 @@ extension Engine: Playback {
         guard engine != nil, let i=signals.sources.firstIndex(of:id), signals.raw.indices.contains(i+1) else { return nil }
         return signals.raw[i+1]
     }
+    var checkedOutputs:[Endpoint] { connected.filter { mix.defaultIDs.contains($0.uid) } }
+    var limitedApps:[String] {
+        guard mix.hasRoutes else { return [] }
+        let checked=Set(checkedOutputs.map(\.uid))
+        return mix.appRows(apps).compactMap { app in
+            guard let ids=mix.levels[app.id]?.outputs, !checked.isSubset(of:ids) else { return nil }
+            return app.name
+        }
+    }
+    var silentChecked:[String] {
+        guard engine != nil, !busy, signals.output>0.00001 else { return [] }
+        return checkedOutputs.compactMap { device in
+            guard !sending.contains(device.uid), (signals.rendered[device.uid] ?? 0)<0.00001,
+                  let room=mix.rooms.first(where:{ $0.matches(device) }), mix.gain(room)>0 else { return nil }
+            return room.title
+        }
+    }
     @Published private(set) var signals=SignalSnapshot()
     @Published private(set) var stalled=false
     func readMeters() {
@@ -146,6 +163,9 @@ extension Engine: Playback {
         if signals.strongest < 0.00001 { return "ইনপুট নীরব। প্লেয়ার ও System Audio Permission দেখুন।" }
         if signals.mix < 0.00001 { return "ইনপুট আছে। Apps → Output, অ্যাপের মিউট ও Outputs → Online দেখুন।" }
         if signals.output < 0.00001 { return "মিক্স আছে। আউটপুটের ভলিউম, মিউট ও সংযোগ দেখুন।" }
+        if !silentChecked.isEmpty {
+            return "সিগন্যাল নেই — "+silentChecked.joined(separator:", ")+(limitedApps.isEmpty ? "। Test দিয়ে সংযোগ দেখুন।":"। Outputs → All apps বাছুন।")
+        }
         return "আউটপুট বাফারে সিগন্যাল আছে। স্পিকারের নিজস্ব ভলিউমও দেখুন।"
     }
     @Published var soundID = ""
@@ -201,7 +221,9 @@ extension Engine: Playback {
         self.inventory=inventory
         self.openPlayback=openPlayback
         let saved = defaults?.data(forKey:"AudioSync.mix")
-        mix = saved.flatMap { try? JSONDecoder().decode(Mix.self,from:$0) } ?? Mix()
+        var restored = saved.flatMap { try? JSONDecoder().decode(Mix.self,from:$0) } ?? Mix()
+        restored.prepareForLaunch(inventory())
+        mix=restored
         refresh()
         guard observe else { return }
         refreshApps()
@@ -299,6 +321,8 @@ extension Engine: Playback {
     func toggle() {
         if requested { stop(); return }
         guard !active.isEmpty || mix.hasRoutes else { return }
+        // Remember even an unchanged, explicitly started routing mode.
+        if let data=try? JSONEncoder().encode(mix) { defaults?.set(data,forKey:"AudioSync.mix") }
         notice=nil
         retries=0
         refreshApps()

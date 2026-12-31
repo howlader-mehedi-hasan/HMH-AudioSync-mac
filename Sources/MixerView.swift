@@ -282,7 +282,7 @@ struct MixerView: View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync 2.4").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("HMH AudioSync 2.5").font(.system(size:17,weight:.bold,design:.rounded))
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
                     Text(app.status).lineLimit(1)
@@ -309,7 +309,7 @@ struct MixerView: View {
                 Button {
                     app.toggle()
                 } label: {
-                    Label(app.requested ? "Stop Sync":"Start Sync",systemImage:app.requested ? "stop.fill":"play.fill")
+                    Label(app.requested ? "Stop Sync":(app.mix.hasRoutes ? "Start App Mix":"Start Sync"),systemImage:app.requested ? "stop.fill":"play.fill")
                         .fontWeight(.semibold).frame(minWidth:95)
                 }.buttonStyle(.borderedProminent).tint(app.requested ? Color.red:Color(red:0,green:0.43,blue:0.41))
                     .controlSize(.large)
@@ -317,6 +317,21 @@ struct MixerView: View {
             }
             Level(volume:$app.mix.master,muted:$app.mix.muted,label:"all speakers")
                 .controlSize(.large)
+            if app.mix.hasSavedRoutes {
+                HStack {
+                    if app.mix.hasRoutes {
+                        Text(app.limitedApps.isEmpty ? "App routes" : app.limitedApps.joined(separator:", ")+" · আলাদা রুট")
+                            .foregroundStyle(.orange).lineLimit(1)
+                        Spacer()
+                        Button("Use all checked outputs") { app.mix.allAppsTogether=true }
+                            .disabled(app.busy || app.checkedOutputs.isEmpty)
+                    } else {
+                        Text("All apps → \(app.checkedOutputs.count) checked outputs").fontWeight(.semibold)
+                        Spacer()
+                        Text("App routes paused").foregroundStyle(.secondary)
+                    }
+                }.font(.callout)
+            }
         }.padding(15)
             .background(LinearGradient(colors:[sea.opacity(0.15),sea.opacity(0.045)],startPoint:.topLeading,endPoint:.bottomTrailing),in:RoundedRectangle(cornerRadius:18))
     }
@@ -328,7 +343,7 @@ struct MixerView: View {
                     Spacer()
                     SmallButton("xmark","Dismiss error") { app.error=nil }
                 }
-            } else if !app.requested || app.quiet || app.stalled {
+            } else if !app.requested || app.quiet || app.stalled || !app.silentChecked.isEmpty {
                 Text(app.advice).foregroundStyle(.secondary)
             } else if let text=app.appMessage {
                 Text(text).foregroundStyle(.orange)

@@ -71,6 +71,21 @@ struct Mix: Codable, Equatable {
     }
     var apps: [String:AppLevel]?
     var allAppsTogether: Bool?
+    var routingRevision: Int?
+    // 2.4 could show four selected speakers while an earlier destination list
+    // silently restricted a player to two. Resolve this once in standby.
+    mutating func prepareForLaunch(_ devices:[Endpoint]) {
+        guard routingRevision == nil else { return }
+        routingRevision=1
+        let checked=Set(devices.filter { $0.speaker && defaultIDs.contains($0.uid) }.map(\.uid))
+        let saved=levels.values.compactMap(\.outputs)
+        // Do not revive deliberately silent routes, disconnected destinations,
+        // or routes to devices outside the checked group.
+        if hasRoutes && saved.allSatisfy({ !$0.isEmpty && $0.isSubset(of:checked) }) &&
+            saved.contains(where:{ $0.isStrictSubset(of:checked) }) {
+            allAppsTogether=true
+        }
+    }
     var levels: [String:AppLevel] { apps ?? [:] }
     mutating func setApp(_ key: String, _ level: AppLevel) {
         var values = levels

@@ -1,4 +1,4 @@
-# HMH AudioSync 2.4
+# HMH AudioSync 2.5
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. The optional Mac output uses an existing BlackHole 2ch device.
 
@@ -6,9 +6,15 @@ A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the targ
 
 ## Start and check playback
 
-Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.4.
+Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.5.
 
 Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+
+## Checked group and saved app routes
+
+**Start Sync** plays the checked group. **Start App Mix** indicates app-specific routing. The master panel identifies overrides and offers **Use all checked outputs**. That action suspends per-app destination restrictions for all apps, including calls. Gain and mute stay in place. **App routes** restores saved destinations. Mode changes reuse the tap layout when the client list is identical. Live reports unmuted, checked devices with no signal when another output has audio.
+
+On the first upgrade, if every saved explicit route is nonempty and contained in the currently checked, connected group, and a route excludes some of those outputs, the mixer opens in All apps mode. Explicitly silent, disconnected or outside-group routes prevent this migration. No audio starts on launch. Starting sync or editing settings saves the mode so later explicit changes are respected.
 
 ## Menu bar and Mac output
 
@@ -50,6 +56,8 @@ open "dist/HMH AudioSync.app"
 This signs a local build ad hoc. Rebuilding or moving the bundle may require granting the macOS audio permissions again. There is no Developer ID or notarization for distribution. Reopen the mixer by clicking the waveform in the menu bar. Use the ellipsis menu to quit. The app launches in standby, preserving the previous speaker selection.
 
 ## Diagnostics
+
+The optional `.build/tapcheck --system --clocks` requires an idle published virtual device and Bluetooth plus another stereo output. It exercises a generated app against real Core Audio callback timing for available Bluetooth, HDMI and built-in stereo hardware. The callbacks zero the device buffers and render exclusively into scratch memory. It measures software routing before the physical output. Run with sync stopped. The tool does not capture user playback or set a system default.
 
 Use `make .build/systemcheck` and `.build/systemcheck` to inspect the public output. The optional `--add` flag creates it if absent. Quit AudioSync for the isolated tap checks. Use `.build/tapcheck --system` to exercise the new public output when idle and unselected. For an optional live test of the backing device, run `make .build/tapcheck` then `.build/tapcheck` with an existing idle, non-default BlackHole 2ch test sink. The diagnostic taps only its own two generated child streams and renders into memory. It never selects an output in macOS or installs a driver. It exercises Core Audio and the production renderer independently of the GUI's permission and hardware playback. The normal test suite does not run this probe.
 

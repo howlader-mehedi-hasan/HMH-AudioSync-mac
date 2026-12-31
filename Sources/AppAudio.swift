@@ -103,7 +103,11 @@ final class Tap {
     private var input: OpaquePointer?
     private var installed: [UInt8]?
     func invalidateLayout() { installed=nil }
-    let plan: AppPlan
+    private(set) var plan: AppPlan
+    func reuseLayout(_ next: AppPlan) {
+        // A mode change alone only changes the matrix, never the process list.
+        if next.stems == plan.stems { plan=next }
+    }
     private(set) var rate = 0.0
     var formatErrors: UInt32 { input.map { ASFormatErrors($0) } ?? 0 }
     var peaks: [Float] {

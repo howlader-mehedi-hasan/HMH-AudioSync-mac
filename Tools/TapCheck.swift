@@ -3,7 +3,7 @@ import AppKit
 import CoreAudio
 
 // This diagnostic never creates a global tap. It targets only its own test children.
-// No speakers, default-device writes, microphones, user processes or audio files.
+// No default writes, microphones or audio files. --clocks uses silent hardware callbacks.
 @main struct TapCheck {
     static func main() {
         do { try run() } catch { print("CHECK UNAVAILABLE:",error.localizedDescription); exit(1) }
@@ -14,7 +14,11 @@ import CoreAudio
         let devices=HAL.devices()
         let args=CommandLine.arguments
         let useSystem=args.contains("--system")
-        guard NSRunningApplication.runningApplications(withBundleIdentifier:"site.howlader.AudioSync").isEmpty else {
+        let pidSet=Set(NSRunningApplication.runningApplications(withBundleIdentifier:"site.howlader.AudioSync").map(\.processIdentifier))
+        guard !HAL.ids(HAL.system,kAudioHardwarePropertyProcessObjectList).contains(where:{ id in
+            pidSet.contains(HAL.value(id,kAudioProcessPropertyPID,Int32(0))) &&
+            (HAL.value(id,kAudioProcessPropertyIsRunningInput,UInt32(0)) != 0 || HAL.value(id,kAudioProcessPropertyIsRunningOutput,UInt32(0)) != 0)
+        }) else {
             throw AudioFailure("Quit AudioSync before this isolated test.")
         }
         if useSystem && SystemOutput.inspect(devices) != .ready { throw AudioFailure("System test output unavailable.") }
@@ -24,6 +28,7 @@ import CoreAudio
         if args.count>1 && ["--left","--right"].contains(args[1]) {
             var token: AudioDeviceIOProcID?
             let channel=args[1]=="--left" ? 0 : 1
+            let silent=args.contains("--silent-source")
             let state=UnsafeMutablePointer<UInt64>.allocate(capacity:1)
             state.initialize(to:0)
             defer { state.deallocate() }
@@ -37,7 +42,7 @@ import CoreAudio
                     if let ptr=buffer.mData?.assumingMemoryBound(to:Float.self) {
                         for i in 0..<count {
                             ptr[i]=0
-                            if ch+i%width==channel {
+                            if ch+i%width==channel && !silent {
                                 ptr[i]=0.008*Float(sin(2*Double.pi*Double(state.pointee)*1000/rate))
                                 state.pointee+=1
                             }
@@ -63,6 +68,7 @@ import CoreAudio
             let child=Process()
             child.executableURL=URL(fileURLWithPath:args[0])
             child.arguments=useSystem ? [option,"--system"]:[option]
+            if args.contains("--clocks") && option=="--left" { child.arguments?.append("--silent-source") }
             try child.run()
             children.append(child)
         }
@@ -98,6 +104,11 @@ import CoreAudio
         print("Tap order",keys.map { uids.firstIndex(of:$0) ?? -1 },"subtaps",HAL.ids(agg.id,kAudioAggregateDevicePropertySubTapList).count,"rate",sr)
         for fmt in HAL.streams(agg.id,HAL.input) { print("stream",fmt.mSampleRate,fmt.mChannelsPerFrame,fmt.mBitsPerChannel,fmt.mBytesPerFrame,fmt.mFormatFlags) }
         try HAL.checkPCM(agg.id,HAL.input,rate:sr,channels:4)
+        if args.contains("--clocks") {
+            guard keys.map({$0.lowercased()}) == uids.map({$0.lowercased()}) else { throw AudioFailure("Tap order changed") }
+            try checkClocks(agg.id,sr,devices)
+            return
+        }
         let bus=ASCreate(sr,2)!
         defer { ASDestroy(bus) }
         let input=ASInput(bus)!
@@ -137,5 +148,62 @@ import CoreAudio
               switched[1]>0.005,switched[2]>0.005,ASEffectsActive(bus,0),!ASEffectsActive(bus,1)
         else { throw AudioFailure("Signal path mismatch") }
         print("PASS: real isolated Core Audio sources through production renderer. System output:",useSystem)
+    }
+
+    static func checkClocks(_ source:AudioObjectID, _ rate:Double, _ devices:[Endpoint]) throws {
+        let selected=devices.filter { $0.outputs==2 && [.bluetooth,.builtIn,.hdmi].contains($0.kind) }
+        guard selected.contains(where:{$0.kind == .bluetooth}), selected.contains(where:{$0.kind != .bluetooth}) else {
+            throw AudioFailure("Connect Bluetooth and another stereo output")
+        }
+        var mix=Mix()
+        mix.discover(selected)
+        mix.master=1
+        for i in mix.rooms.indices { mix.rooms[i].selected=true }
+        mix.setApp("fixture",AppLevel(outputs:Set(selected.filter{$0.kind == .bluetooth}.map(\.uid))))
+        mix.allAppsTogether=false
+        let count=UInt32(selected.count)
+        let bus=ASCreate(rate,count)!
+        defer { ASDestroy(bus) }
+        let input=ASInput(bus)!
+        defer { ASClose(input) }
+        ASPrepareInput(input,1,false)
+        let apps=[AudioApp(id:"fixture",name:"Generated",processes:[1])]
+        func publish() {
+            let plan=AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
+            ASRouting(input,count,plan.matrix(mix.inputMix,devices:selected))
+        }
+        publish()
+        try requireAudio(ASStart(input,source),"Open isolated test taps")
+        var routes=[OpaquePointer]()
+        defer { for route in routes { ASClose(route) } }
+        for (i,d) in selected.enumerated() {
+            try HAL.checkPCM(d.object,HAL.output,rate:d.rate,channels:2)
+            let route=ASOutput(bus,d.rate,UInt32(i),1,[2])!
+            routes.append(route)
+            ASSet(bus,UInt32(i),1,mix.delays(selected)[d.uid] ?? 0)
+            try requireAudio(startSilentMeter(route,d.object),"Open silent clock "+d.name)
+        }
+        func sample(_ stage:String) throws {
+            let previous=routes.map { ASFrames($0) }
+            Thread.sleep(forTimeInterval:1.15)
+            let values=selected.indices.map { ASOutputPeak(bus,UInt32($0)) }
+            guard ASRawPeak(input,0)==0,ASRawPeak(input,1)>0.005,ASFormatErrors(input)==0 else {
+                throw AudioFailure("Expected only the isolated app source")
+            }
+            print(stage,"outputs",selected.map(\.name),"peaks",values,"frame deltas",routes.enumerated().map { ASFrames($0.element)-previous[$0.offset] })
+            for (i,d) in selected.enumerated() {
+                let expected=mix.allAppsTogether==true || d.kind == .bluetooth
+                guard ASFrames(routes[i])>previous[i],expected ? values[i]>0.005 : values[i]<0.00001 else { throw AudioFailure("Mismatch on "+d.name) }
+            }
+        }
+        try sample("App route")
+        mix.prepareForLaunch(devices)
+        guard mix.allAppsTogether==true else { throw AudioFailure("Checked group did not take over") }
+        publish()
+        try sample("Checked group")
+        mix.allAppsTogether=false
+        publish()
+        try sample("Restored route")
+        print("PASS: real callbacks, isolated taps, test data in scratch only")
     }
 }
