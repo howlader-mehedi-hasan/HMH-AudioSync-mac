@@ -1,3 +1,9 @@
+## Android 1.1.1
+
+Mac 2.9 রেখে এই প্যাচটি Android/releases/v1.1.1 থেকে প্রকাশ করতে পারবেন। ট্যাগ android-v1.1.1। APK, সোর্স ZIP, PLAYBACK-FIX-BN.md ও SHA256SUMS এই ফোল্ডারেই আছে। আগের Mac রিলিজ অক্ষত রাখুন।
+
+## আগের যৌথ সংস্করণ
+
 # সংস্করণভিত্তিক লোকাল বিল্ড ও GitHub Releases
 
 বর্তমান জোড়া **Mac 2.9** ও **Android 1.1.0**। মূল সোর্স একটিই Git প্রজেক্টে। Mac অ্যাপে পরিবর্তন হলে Resources/Info.plist-এ CFBundleShortVersionString ও CFBundleVersion বাড়ান। Android আপডেটে Android/AndroidManifest.xml-এর versionName এবং versionCode দুটোই বাড়ান। ইতিমধ্যে বিতরণ করা সংস্করণের ফাইল বদলাবেন না।

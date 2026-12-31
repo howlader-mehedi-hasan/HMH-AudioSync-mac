@@ -49,8 +49,10 @@ public final class Playback extends Service {
     }
     private synchronized void releaseTrack() {
         if(track==null) return;
-        track.pause();
-        track.flush();
+        if(track.getState()==AudioTrack.STATE_INITIALIZED) {
+            track.pause();
+            track.flush();
+        }
         track.release();
         track=null;
         level=0;
@@ -101,7 +103,10 @@ public final class Playback extends Service {
                         prefs.getString("mac."+id,id),value->{digits=value;status="Waiting for Mac approval";});
                     s.setSoTimeout(48000);
                     byte[] pcm=new byte[1920];
-                    int written=0;
+                    PcmPump pump=null;
+                    int recoveries=0;
+                    long lastSignal=0, lastInfo=0;
+                    String route="";
                     while(!stopped) {
                         boolean playing=wire.read(pcm);
                         if(stopped) return;
@@ -115,34 +120,70 @@ public final class Playback extends Service {
                         attempt=0;
                         if(!playing) {
                             releaseTrack();
+                            pump=null;
+                            lastSignal=lastInfo=0;
                             if(focusHeld) { focusHeld=false; manager.abandonAudioFocusRequest(focus); }
                             status="Connected · Select this phone in Outputs";
                             continue;
                         }
-                        if(track==null) {
+                        if(pump==null) {
                             synchronized(this) {
                                 if(stopped) return;
-                                focusHeld=manager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
+                                if(!focusHeld) focusHeld=manager.requestAudioFocus(focus)==AudioManager.AUDIOFOCUS_REQUEST_GRANTED;
                                 if(!focusHeld) { lastError="Audio in use · try again"; return; }
                                 int min=AudioTrack.getMinBufferSize(48000,AudioFormat.CHANNEL_OUT_STEREO,AudioFormat.ENCODING_PCM_16BIT);
-                                track=new AudioTrack.Builder().setAudioAttributes(media).setAudioFormat(new AudioFormat.Builder()
+                                if(min<=0) {lastError="Android does not support this audio format";return;}
+                                final AudioTrack player=new AudioTrack.Builder().setAudioAttributes(media).setAudioFormat(new AudioFormat.Builder()
                                     .setSampleRate(48000).setChannelMask(AudioFormat.CHANNEL_OUT_STEREO)
                                     .setEncoding(AudioFormat.ENCODING_PCM_16BIT).build())
                                     .setTransferMode(AudioTrack.MODE_STREAM).setBufferSizeInBytes(Math.max(min,1920*12)).build();
+                                track=player;
+                                // No fixed queue cap: some devices require all 5760+ frames
+                                // before the first sample, and again after an underrun.
+                                if(Build.VERSION.SDK_INT>=31) {
+                                    player.setStartThresholdInFrames(Math.min(PcmPump.START_FRAMES,player.getBufferSizeInFrames()));
+                                } else {
+                                    player.setBufferSizeInFrames(Math.max(min/4,PcmPump.START_FRAMES));
+                                }
                                 applyLevel();
-                                written=0;
+                                pump=new PcmPump(new PcmPump.Output(){
+                                    public void play(){player.play();}
+                                    public int position(){return player.getPlaybackHeadPosition();}
+                                    public int write(byte[] audio,int off,int len){
+                                        return player.write(audio,off,len,AudioTrack.WRITE_NON_BLOCKING);
+                                    }
+                                },SystemClock.elapsedRealtime());
+                                lastInfo=0;
                             }
                         }
                         int peak=0;
                         for(int i=0;i<pcm.length;i+=2) peak=Math.max(peak,Math.abs((short)((pcm[i]&255)|(pcm[i+1]<<8))));
-                        level=peak*100/32768;
-                        status=focusHeld?"Receiving · Stereo 48 kHz":"Muted by Android";
-                        // Hold ~60 ms before first play, discard bursts after a network stall.
-                        int queued=written-track.getPlaybackHeadPosition();
-                        if(queued>4800) continue;
-                        if(track.write(pcm,0,pcm.length)!=pcm.length) throw new java.io.IOException("Track write");
-                        written+=480;
-                        if(written==2880) track.play();
+                        long now=SystemClock.elapsedRealtime();
+                        if(peak>0)lastSignal=now;
+                        level=Math.max(peak*100/32768,level*9/10);
+                        boolean playingNow;
+                        try {
+                            playingNow=pump.push(pcm,now);
+                        } catch(java.io.IOException e) {
+                            if(stopped)return;
+                            releaseTrack();
+                            pump=null;
+                            if(++recoveries>2) { lastError="Playback stalled · Check phone output and reconnect";return; }
+                            status="Restarting phone audio…";
+                            continue;
+                        }
+                        if(now-lastInfo>=200) {
+                            lastInfo=now;
+                            AudioDeviceInfo d=track.getRoutedDevice();
+                            route=d==null ? "Android audio":d.getType()==AudioDeviceInfo.TYPE_BUILTIN_SPEAKER ?
+                                "Phone speaker":d.getProductName().toString();
+                            if(muted || volume==0) status="Phone muted · "+route;
+                            else if(manager.getStreamVolume(AudioManager.STREAM_MUSIC)==0)status="Raise Android media volume";
+                            else if(!focusHeld)status="Muted by Android";
+                            else if(!playingNow)status="Buffering · "+route;
+                            else if(lastSignal==0 || now-lastSignal>1500)status="No signal · Check Mac volume and routing";
+                            else status="Playing · "+route;
+                        }
                     }
                 } catch(Exception e) {
                     if(stopped) return;

@@ -88,3 +88,9 @@ discoverycheck: .build/discoverytests
 	.build/discoverytests
 .build/discoverytests: Tests/DiscoveryTests.swift Sources/Devices.swift Sources/SystemOutput.swift Sources/PhoneServer.swift | .build
 	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 $^ -o $@
+
+.PHONY: receivercheck
+receivercheck: | .build
+	mkdir -p .build/phoneclasses
+	javac --release 11 -d .build/phoneclasses Android/src/site/howlader/receive/PcmPump.java Android/tests/PcmPumpTest.java
+	java -cp .build/phoneclasses site.howlader.receive.PcmPumpTest
