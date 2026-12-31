@@ -50,6 +50,8 @@ struct SignalSnapshot: Equatable {
     var mix: Float=0
     var rendered: [String:Float]=[:]
     var effects: Set<String>=[]
+    var contributions: [String:Set<String>]=[:]
+    var ducking: Set<String>=[]
     var errors: UInt32=0
     var resets: UInt32=0
     var strongest: Float { raw.max() ?? 0 }
@@ -60,8 +62,10 @@ final class Engine {
     var snapshot: SignalSnapshot {
         var v=SignalSnapshot(captured:captured,frames:frames,raw:tap?.peaks ?? [],
                              sources:appPlan.stems.map(\.id),mix:level,errors:tap?.formatErrors ?? 0,resets:resets)
+        v.contributions=tap?.contributions(speakers) ?? [:]
         if let bus {
             for (i,d) in speakers.enumerated() {
+                if ASDucking(bus,UInt32(i)) { v.ducking.insert(d.uid) }
                 v.rendered[d.uid]=ASOutputPeak(bus,UInt32(i))
                 if ASEffectsActive(bus,UInt32(i)) { v.effects.insert(d.uid) }
             }

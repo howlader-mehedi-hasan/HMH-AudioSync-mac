@@ -14,12 +14,13 @@ private struct Decibels: View {
 }
 
 struct ToneView: View {
+    @Environment(\.controlSize) private var size
     @Binding var tone: Tone
     let headphones: Bool
     let reset: () -> Void
     private let labels = ["31 Hz","63 Hz","125 Hz","250 Hz","500 Hz","1 kHz","2 kHz","4 kHz","8 kHz","16 kHz"]
     var body: some View {
-        VStack(alignment:.leading,spacing:10) {
+        VStack(alignment:.leading,spacing:size == .small ? 6:10) {
             HStack {
                 Text("Sound processing").font(.headline)
                 Spacer()
@@ -69,11 +70,12 @@ struct ToneView: View {
             ForEach(labels.indices,id:\.self) { i in
                 Decibels(title:labels[i],value:$tone.bands[i],range:-12...12)
             }
-        }.padding(14).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
+        }.padding(size == .small ? 6:14).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
     }
 }
 
 struct SoundView: View {
+    @Environment(\.controlSize) private var size
     @ObservedObject var app: Controller
     private var selected: Int? { app.mix.rooms.firstIndex { $0.id == app.soundID } }
     private func save(_ value: Tone) {
@@ -91,7 +93,7 @@ struct SoundView: View {
     }
     var body: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:12) {
+            VStack(alignment:.leading,spacing:size == .small ? 7:12) {
                 Picker("Edit sound for",selection:$app.soundID) {
                     Text("Default for all outputs").tag("")
                     ForEach(app.mix.rooms) { room in

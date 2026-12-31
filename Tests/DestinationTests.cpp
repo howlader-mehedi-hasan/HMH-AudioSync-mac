@@ -62,6 +62,22 @@ int main() {
     ASRouting(&input,2,defaults);
     for (unsigned j=171;j<195;j++) tick(j);
     check(.85,.85,.32,0,0,0,0,0);
+    // A call and music share room 0, while room 1 only receives music.
+    uint8_t duck[]={0,2,3,0, 0,0,3,0};
+    ASAppGain(&input,1,.5f);
+    ASRouting(&input,2,duck);
+    for (unsigned j=195;j<245;j++) tick(j);
+    check(.32,.03,0,.12,0,0,0,0);
+    assert(ASDucking(&bus,0) && !ASDucking(&bus,1));
+    assert(ASContribution(&input,0,0)>.31f && ASContribution(&input,1,0)==0);
+    assert(ASContribution(&input,0,1)<.031f && ASContribution(&input,1,1)>.119f);
+    ASAppGain(&input,0,0);
+    for (unsigned j=245;j<350;j++) tick(j);
+    check(0,.12,0,.12,0,0,0,0);
+    assert(!ASDucking(&bus,0) && !ASDucking(&bus,1));
+    ASRouting(&input,2,defaults);
+    assert(ASContribution(&input,0,1)==0 && ASContribution(&input,2,99)==0);
+    puts("PASS: per-room duck attack/hold/release, muted trigger, isolated contribution meters");
     ASClose(out);
     puts("PASS: hot routing drops stale data, unaffected outputs continue, isolated mute, hold, resize, default residual");
 }

@@ -1,4 +1,5 @@
 import AppKit
+import ServiceManagement
 import SwiftUI
 
 private let sea = Color(nsColor: NSColor(name:nil) { a in
@@ -8,6 +9,7 @@ private let sea = Color(nsColor: NSColor(name:nil) { a in
 })
 
 private struct SmallButton: View {
+    @Environment(\.controlSize) private var size
     let icon: String
     let label: String
     let action: () -> Void
@@ -16,8 +18,9 @@ private struct SmallButton: View {
     }
     var body: some View {
         Button(action:action) {
-            Image(systemName:icon).font(.system(size:15,weight:.medium))
-                .frame(width:28,height:28).contentShape(Rectangle())
+            let edge: CGFloat = size == .small ? 22 : 28
+            Image(systemName:icon).font(.system(size:size == .small ? 13:15,weight:.medium))
+                .frame(width:edge,height:edge).contentShape(Rectangle())
         }.buttonStyle(.plain).help(label).accessibilityLabel(label)
     }
 }
@@ -44,10 +47,11 @@ private struct Level: View {
 private struct RoomRow: View {
     @ObservedObject var app: Controller
     @Binding var room: Room
+    let tray: Bool
     var expanded: Bool { app.expandedRoom == room.id }
     var endpoint: Endpoint? { app.connected.first { room.matches($0) } }
     var used: Bool { app.active.contains { $0.uid == room.id } }
-    var compact: Bool { !expanded && app.connected.count>4 && endpoint != nil }
+    var compact: Bool { !expanded && tray }
     var delay: Double { app.mix.delays(app.active)[room.id] ?? room.manual ?? 0 }
     var manual: Binding<Double> {
         Binding(get:{delay.rounded()},set:{room.manual=min(1000,max(0,$0.rounded()))})
@@ -58,8 +62,8 @@ private struct RoomRow: View {
         return "Connected"
     }
     var body: some View {
-        VStack(alignment:.leading,spacing:7) {
-            HStack(spacing:9) {
+        VStack(alignment:.leading,spacing:tray ? 4:7) {
+            HStack(spacing:tray ? 5:9) {
                 Toggle("Include "+room.title,isOn:Binding(get:{ room.selected },set:{ selected in
                     var next=app.mix
                     next.choose(room.id,selected:selected,devices:app.connected)
@@ -72,10 +76,14 @@ private struct RoomRow: View {
                     .accessibilityLabel("Include "+room.title)
                 if compact {
                     Button { app.expandedRoom=room.id } label: {
-                        Text(room.title).lineLimit(1).font(.system(size:13,weight:.semibold))
+                        Text(room.title).lineLimit(1).minimumScaleFactor(0.8).font(.system(size:13,weight:.semibold))
                     }.buttonStyle(.plain).help(room.title+" · "+rowLabel)
                     if endpoint?.object == app.macDefault { Image(systemName:"desktopcomputer").foregroundStyle(sea).help("Mac default") }
-                    Text((room.kind ?? .bluetooth).rawValue).font(.caption).foregroundStyle(.secondary)
+                    if endpoint == nil {
+                        Text("Offline").font(.caption).foregroundStyle(.secondary)
+                    } else if !used {
+                        Text((room.kind ?? .bluetooth).rawValue).font(.caption).foregroundStyle(.secondary)
+                    }
                 } else {
                 VStack(alignment:.leading,spacing:3) {
                     Text(room.title).lineLimit(1).font(.system(size:14,weight:.semibold)).help(room.title)
@@ -95,7 +103,10 @@ private struct RoomRow: View {
                 }
                 Spacer(minLength:0)
                 if compact && used {
-                    SmallButton(room.muted ? "speaker.slash.fill":"speaker.wave.2.fill",room.muted ? "Unmute":"Mute") { room.muted.toggle() }
+                    Slider(value:$room.volume,in:0...1) { Text(room.title+" volume") }
+                        .labelsHidden().frame(width:62).opacity(room.muted ? 0.45:1)
+                        .help("\(Int((room.volume*100).rounded()))%")
+                    SmallButton(room.muted ? "speaker.slash.fill":"speaker.wave.2.fill",(room.muted ? "Unmute ":"Mute ")+room.title) { room.muted.toggle() }
                         .foregroundStyle(room.muted ? .orange:sea)
                 }
                 if app.sending.contains(room.id) {
@@ -104,10 +115,11 @@ private struct RoomRow: View {
                         .accessibilityLabel("Sending audio to "+room.title)
                 }
                 Button { app.test(room.id) } label: {
-                    Label(app.testing==room.id ? "Playing":"Test",systemImage:"waveform")
+                    if tray { Image(systemName:app.testing==room.id ? "waveform":"play.fill") }
+                    else { Label(app.testing==room.id ? "Playing":"Test",systemImage:"waveform") }
                 }.buttonStyle(.bordered).controlSize(.small)
-                    .disabled(endpoint==nil || app.busy || app.testing != nil)
-                    .accessibilityLabel("Test "+room.title)
+                    .disabled(endpoint==nil || app.busy || app.testing != nil || app.solo != nil)
+                    .help("Test "+room.title).accessibilityLabel("Test "+room.title)
                 SmallButton(expanded ? "chevron.up":"slider.horizontal.3","Adjust "+room.title) {
                     withAnimation(.easeInOut(duration:0.14)) { app.expandedRoom = expanded ? nil : room.id }
                 }
@@ -120,6 +132,14 @@ private struct RoomRow: View {
             }
             if expanded {
                 Divider()
+                HStack {
+                    if used { SoloButton(app:app,target:.output(room.id)) }
+                    Button("Why silent?") { app.reviewing=app.reviewing==room.id ? nil:room.id }
+                    Button("Edit route") { app.tab="Apps" }.buttonStyle(.link)
+                }
+                if app.reviewing==room.id {
+                    Text(app.whySilent(room)).font(.callout).fixedSize(horizontal:false,vertical:true)
+                }
                 TextField("Room or speaker name",text:$room.alias).textFieldStyle(.roundedBorder)
                     .accessibilityLabel("Room name")
                 HStack {
@@ -162,9 +182,9 @@ private struct RoomRow: View {
                     Text("Select this speaker to adjust timing.").font(.caption).foregroundStyle(.secondary)
                 }
             }
-        }.padding(.horizontal,10).padding(.vertical,compact ? 3:7)
-            .background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:16))
-            .overlay(RoundedRectangle(cornerRadius:16).strokeBorder(used ? sea.opacity(0.35):.secondary.opacity(0.12)))
+        }.padding(.horizontal,tray ? 6:10).padding(.vertical,compact ? 3:7)
+            .background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:tray ? 8:16))
+            .overlay(RoundedRectangle(cornerRadius:tray ? 8:16).strokeBorder(used ? sea.opacity(0.35):.secondary.opacity(0.12)))
     }
 }
 
@@ -207,24 +227,38 @@ private struct OutputChooser: View {
 struct MixerView: View {
     private var applications: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:14) {
+            VStack(alignment:.leading,spacing:compact ? 6:14) {
+                if !compact {
+                    DisclosureGroup("Routing Matrix",isExpanded:$app.matrixOpen) {
+                        RoutingMatrix(app:app).padding(.vertical,8)
+                    }
+                }
                 if app.mix.allAppsTogether == true {
-                    Button("All apps follow Outputs · Restore per-app routing") { app.mix.allAppsTogether=false }
-                        .disabled(app.busy)
-                } else if app.mix.hasRoutes {
+                    Button("Restore per-app routing") { app.groupMode(false) }
+                        .disabled(!app.editable)
+                } else if app.mix.hasRoutes && !compact {
                     Text("App routes override Default outputs. Unidentified audio stays silent.").font(.caption).foregroundStyle(.secondary)
                 }
-                Text(app.apps.isEmpty && app.mix.levels.isEmpty ? "Play audio in an app to see it here." : "Default follows Outputs. Choose individual destinations to override it.")
-                    .font(.callout).foregroundStyle(.secondary)
-                ForEach(app.mix.appRows(app.apps)) { client in
+                if app.apps.isEmpty && app.mix.levels.isEmpty {
+                    Text("Play audio in an app to see it here.").font(.callout).foregroundStyle(.secondary)
+                } else if !compact {
+                    Text("Default follows Outputs. Choose individual destinations to override it.").font(.callout).foregroundStyle(.secondary)
+                }
+                ForEach(app.clients) { client in
                     let binding = Binding<AppLevel>(get:{ app.mix.levels[client.id] ?? AppLevel() },
                                                     set:{ value in
                         var updated=value
                         updated.name=client.name
-                        app.mix.setApp(client.id,updated)
+                        var next=app.mix
+                        next.setApp(client.id,updated)
+                        if app.compatible(next) { app.mix=next }
                     })
-                    VStack(alignment:.leading,spacing:8) {
+                    VStack(alignment:.leading,spacing:compact ? 3:8) {
                         HStack {
+                            let pinned=app.library.favorites[client.id] != nil
+                            Button { app.favorite(client) } label: {
+                                Image(systemName:pinned ? "star.fill":"star")
+                            }.buttonStyle(.plain).help(pinned ? "Unpin favorite and remove shortcut":"Add favorite")
                             Text(client.name).font(.headline).lineLimit(1).help(client.id)
                             Spacer()
                             if client.processes.isEmpty { Text("Closed").font(.caption).foregroundStyle(.secondary) }
@@ -233,17 +267,23 @@ struct MixerView: View {
                         }
                         Level(volume:binding.volume,muted:binding.muted,label:client.name)
                         if let peak=app.inputPeak(client.id), !client.processes.isEmpty {
-                            SignalMeter(name:"Input · before app volume",peak:peak)
+                            SignalMeter(name:"Input · before app volume",peak:peak,barOnly:compact)
                         } else if !client.processes.isEmpty {
                             Text(app.requested ? "Waiting for app input…" : "Start Sync to see this app’s level.")
                                 .foregroundStyle(.secondary).font(.caption)
                         }
-                        if app.mix.allAppsTogether == true {
-                            Text("Output · Selected group").font(.caption).foregroundStyle(.secondary)
-                        } else {
-                            OutputChooser(app:app,level:binding,client:client).disabled(app.busy)
+                        AppTools(app:app,client:client,level:binding)
+                        if app.mix.locks[client.id] == nil {
+                            if app.mix.allAppsTogether == true {
+                                Text("Output · Selected group").font(.caption).foregroundStyle(.secondary)
+                            } else {
+                                OutputChooser(app:app,level:binding,client:client).disabled(!app.editable)
+                            }
                         }
-                    }.padding(12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
+                        if !compact && app.library.favorites[client.id] != nil {
+                            HStack { Text("Mute").font(.caption); ShortcutMenu(app:app,action:.mute(client.id)) }
+                        }
+                    }.padding(compact ? 7:12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:compact ? 9:14))
                 }
                 if !app.mix.levels.isEmpty {
                     Button("Reset all app levels") {
@@ -261,28 +301,52 @@ struct MixerView: View {
     }
 
     @ObservedObject var app: Controller
-    let help: () -> Void
-    var openWindow: (() -> Void)? = nil
+    let command: (MixerCommand) -> Void
+    var expand: (() -> Void)? = nil
+    private var compact: Bool { expand != nil }
     private var settings: some View {
         Menu {
-            if let openWindow { Button("Open Mixer Window",action:openWindow) }
-            Button("Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }
-            Button("Bluetooth Settings…") { openSettings("com.apple.BluetoothSettings") }
-            Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
-            Button("Microphone Permission…") { openSettings("com.apple.preference.security?Privacy_Microphone") }
-            Divider()
-            Button("বাংলা ব্যবহার নির্দেশিকা") { app.tab="Guide"; app.guideStep=0 }
-            Button("Open printable guide",action:help)
-            Button("Quit HMH AudioSync") { NSApp.terminate(nil) }.keyboardShortcut("q")
-        } label: { Image(systemName:"ellipsis.circle").font(.title2) }
+            ForEach(MixerCommand.allCases,id:\.self) { action in
+                if action.startsSection { Divider() }
+                if action == .login {
+                    Toggle(action.rawValue,isOn:Binding(get:{ app.loginRequested },set:{ _ in command(.login) }))
+                } else if action == .quit {
+                    Button(action.rawValue) { command(action) }.keyboardShortcut("q")
+                } else {
+                    Button(action.rawValue) { command(action) }
+                }
+            }
+        } label: { Image(systemName:"ellipsis.circle").font(compact ? .body:.title2) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
-            .accessibilityLabel("Settings and help")
+            .help("Settings and help").accessibilityLabel("Settings and help")
+    }
+    private var syncButton: some View {
+        Button { app.toggle() } label: {
+            Label(app.requested ? "Stop Sync":(app.mix.hasRoutes ? "Start App Mix":"Start Sync"),
+                  systemImage:app.requested ? "stop.fill":"play.fill")
+                .fontWeight(.semibold).lineLimit(1)
+        }.buttonStyle(.borderedProminent).tint(app.requested ? Color.red:Color(red:0,green:0.43,blue:0.41))
+            .controlSize(compact ? .small:.large)
+            .disabled(!app.requested && (app.editingOutput || (app.active.isEmpty && !app.mix.hasRoutes) || app.testing != nil))
+    }
+    private var trayHeader: some View {
+        HStack(spacing:6) {
+            Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:6,height:6)
+            Text("HMH AudioSync").font(.system(size:13,weight:.semibold,design:.rounded))
+                .lineLimit(1).help(app.status).accessibilityValue(app.status)
+            Spacer(minLength:0)
+            if !app.wizard && ((app.tab != "Guide" && app.tab != "Scenes") || app.requested) { syncButton }
+            if let expand {
+                SmallButton("arrow.up.left.and.arrow.down.right","Expand to Full Screen",action:expand)
+            }
+            settings
+        }
     }
     private var header: some View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync 2.6").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("HMH AudioSync "+(Bundle.main.object(forInfoDictionaryKey:"CFBundleShortVersionString") as? String ?? "")).font(.system(size:17,weight:.bold,design:.rounded)).lineLimit(1).minimumScaleFactor(0.8)
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
                     Text(app.status).lineLimit(1)
@@ -290,10 +354,7 @@ struct MixerView: View {
                 }.font(.system(size:12)).foregroundStyle(.secondary)
             }
             Spacer()
-            if let openWindow {
-                SmallButton("macwindow","Open Mixer Window",action:openWindow)
-            }
-            if app.tab != "Guide" {
+            if app.tab != "Guide" && app.tab != "Scenes" {
                 Button("বাংলা গাইড") { app.tab="Guide" }.buttonStyle(.link)
             } else if app.requested {
                 Button("Stop Sync") { app.stop() }.tint(.red)
@@ -304,27 +365,24 @@ struct MixerView: View {
     private var master: some View {
         VStack(spacing:10) {
             HStack {
-                Text("Master volume").font(.system(size:15,weight:.semibold))
-                if app.masterLinked { Label("Mac",systemImage:"link").foregroundStyle(sea) }
+                Text("Master").font(.system(size:15,weight:.semibold))
+                if app.masterLinked {
+                    Image(systemName:"link").foregroundStyle(sea).help("Mac volume linked")
+                        .accessibilityLabel("Mac volume linked")
+                }
+                SceneMenu(app:app).controlSize(.small)
                 Spacer()
-                Button {
-                    app.toggle()
-                } label: {
-                    Label(app.requested ? "Stop Sync":(app.mix.hasRoutes ? "Start App Mix":"Start Sync"),systemImage:app.requested ? "stop.fill":"play.fill")
-                        .fontWeight(.semibold).frame(minWidth:95)
-                }.buttonStyle(.borderedProminent).tint(app.requested ? Color.red:Color(red:0,green:0.43,blue:0.41))
-                    .controlSize(.large)
-                    .disabled(!app.requested && (app.editingOutput || (app.active.isEmpty && !app.mix.hasRoutes) || app.testing != nil))
+                syncButton
             }
             Level(volume:$app.mix.master,muted:$app.mix.muted,label:"all speakers")
                 .controlSize(.large)
-            if app.mix.hasSavedRoutes {
+            if app.mix.hasSavedRoutes && app.mix.locks.isEmpty {
                 HStack {
                     if app.mix.hasRoutes {
                         Text(app.limitedApps.isEmpty ? "App routes" : app.limitedApps.joined(separator:", ")+" · আলাদা রুট")
                             .foregroundStyle(.orange).lineLimit(1)
                         Spacer()
-                        Button("Use all checked outputs") { app.mix.allAppsTogether=true }
+                        Button("Use all checked outputs") { app.groupMode(true) }
                             .disabled(app.busy || app.checkedOutputs.isEmpty)
                     } else {
                         Text("All apps → \(app.checkedOutputs.count) checked outputs").fontWeight(.semibold)
@@ -344,7 +402,7 @@ struct MixerView: View {
                     Spacer()
                     SmallButton("xmark","Dismiss error") { app.error=nil }
                 }
-            } else if !app.requested || app.quiet || app.stalled || !app.silentChecked.isEmpty {
+            } else if (!compact && !app.requested) || (app.requested && (app.quiet || app.stalled || !app.silentChecked.isEmpty)) {
                 Text(app.advice).foregroundStyle(.secondary)
             } else if let text=app.appMessage {
                 Text(text).foregroundStyle(.orange)
@@ -362,7 +420,7 @@ struct MixerView: View {
     private var defaultCount: Int { app.connected.filter { app.mix.defaultIDs.contains($0.uid) }.count }
     private var picker: some View {
         HStack {
-            Text("Online").font(.system(size:16,weight:.semibold))
+            Text("Online").font(.system(size:compact ? 12:16,weight:.semibold))
             Text("\(defaultCount) of \(app.connected.count)").font(.caption).foregroundStyle(.secondary)
             Spacer()
             if !app.connected.isEmpty {
@@ -374,7 +432,7 @@ struct MixerView: View {
                     for i in mix.rooms.indices where ids.contains(mix.rooms[i].id) {
                         mix.rooms[i].selected=select && physical.contains(mix.rooms[i].id)
                     }
-                    app.mix=mix
+                    if app.compatible(mix) { app.mix=mix }
                 }.buttonStyle(.link).disabled(app.busy)
             }
             SmallButton("arrow.clockwise","Refresh Mac outputs") { app.refresh() }.disabled(app.busy)
@@ -382,57 +440,136 @@ struct MixerView: View {
         }
     }
     private var footer: some View {
-        VStack(spacing:10) {
+        VStack(spacing:compact ? 4:10) {
             HStack(spacing:10) {
                 Button { app.beginWizard() } label: {
                     Label("Auto Calibrate",systemImage:"mic").frame(maxWidth:.infinity)
-                }.disabled(app.engine == nil || app.testing != nil || app.active.count < 2)
+                }.disabled(app.engine == nil || app.testing != nil || app.active.count < 2 || app.solo != nil)
                 Button { app.rebuild(forceCapture:true) } label: {
                     Label("Re-Sync",systemImage:"arrow.triangle.2.circlepath").frame(maxWidth:.infinity)
                 }.disabled(!app.requested || app.busy || app.active.isEmpty)
-            }.buttonStyle(.bordered).controlSize(.large)
+            }.buttonStyle(.bordered).controlSize(compact ? .small:.large)
             if let e=app.engine {
                 HStack {
                     Text(String(format:"System audio  ·  %.1f kHz",e.rate/1000))
                     Spacer()
                     Button("Test together") { e.ping(-2,when:ASClock()+0.20,count:1,delayed:true) }.buttonStyle(.link)
-                        .disabled(app.testing != nil)
+                        .disabled(app.testing != nil || app.solo != nil)
                 }.font(.caption).foregroundStyle(.secondary)
-            } else {
-                Text(openWindow == nil ? "Click the menu bar waveform for all controls." : "Click outside to close. Sync keeps running.").font(.caption).foregroundStyle(.secondary)
+            } else if !compact {
+                Text("Right-click the menu bar waveform for settings.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
+    private let tabs = ["Outputs","Apps","Sound","Live","Mac"]
+    private var tabPicker: some View {
+        Picker("Mixer",selection:$app.tab) {
+            ForEach(tabs,id:\.self) { tab in Text(tab).tag(tab) }
+        }.pickerStyle(.segmented).labelsHidden()
+    }
+    @ViewBuilder private var currentPage: some View {
+        if app.tab == "Apps" { applications }
+        else if app.tab == "Sound" { SoundView(app:app) }
+        else if app.tab == "Live" { LiveView(app:app) }
+        else if app.tab == "Mac" { MacOutputView(app:app) }
+        else { outputList }
+    }
+    @ViewBuilder private var statusArea: some View {
+        if let solo=app.solo {
+            Button("End solo · "+app.soloName(solo)) { app.solo=nil }.lineLimit(1).disabled(app.busy)
+        }
+        if app.pendingGroup {
+            VStack(alignment:.leading,spacing:4) {
+                Text("Private অ্যাপ শুধু লক করা হেডসেটে থাকবে। অন্য সব অ্যাপ গ্রুপে পাঠাবেন?").font(.caption)
+                HStack {
+                    Button("Cancel") { app.pendingGroup=false }
+                    Button("Use group") { app.groupMode(true,confirmed:true) }.disabled(!app.editable)
+                }
+            }
+        }
+        if app.systemOutput == .selected || app.nativeSelected {
+            Button(compact ? "Stop Sync-এর আগে Mac Output বদলান" :
+                    "Mac → HMH AudioSync · Stop Sync-এর আগে Mac Output বদলান") {
+                command(.sound)
+            }.buttonStyle(.link).font(compact ? .caption:.callout)
+        }
+        if compact {
+            if app.error != nil || app.appMessage != nil || app.notice != nil ||
+                (app.requested && (app.quiet || app.stalled || !app.silentChecked.isEmpty) && app.tab != "Live") {
+                messages.lineLimit(2).help(app.error ?? app.appMessage ?? app.notice ?? app.advice)
+            }
+        } else if app.tab != "Live" && app.tab != "Mac" { messages }
+    }
+    private var wideMixer: some View {
+        HStack(alignment:.top,spacing:28) {
+            ScrollView {
+                VStack(alignment:.leading,spacing:18) {
+                    master
+                    statusArea
+                    ForEach(tabs,id:\.self) { tab in
+                        Button { app.tab=tab } label: {
+                            HStack {
+                                Text(tab).font(.system(size:16,weight:.medium))
+                                Spacer()
+                                if tab == app.tab { Image(systemName:"chevron.right").foregroundStyle(sea) }
+                            }.padding(11).contentShape(Rectangle())
+                                .background(tab == app.tab ? sea.opacity(0.14):Color.clear,
+                                            in:RoundedRectangle(cornerRadius:10))
+                        }.buttonStyle(.plain).accessibilityAddTraits(tab == app.tab ? .isSelected:[])
+                    }
+                    if app.engine != nil && app.tab != "Live" {
+                        Divider()
+                        SignalMeter(name:"Input",peak:app.signals.strongest)
+                        SignalMeter(name:"Mix",peak:app.signals.mix)
+                    }
+                }
+            }.frame(width:380)
+            Divider()
+            VStack(alignment:.leading,spacing:18) {
+                Text(app.tab).font(.largeTitle.bold())
+                currentPage
+            }.frame(maxWidth:.infinity,maxHeight:.infinity,alignment:.topLeading)
+        }.controlSize(.large)
+    }
+    private var stackedMixer: some View {
+        VStack(spacing:compact ? 6:12) {
+            if compact {
+                HStack(spacing:4) {
+                    SceneMenu(app:app)
+                    Text("Master").font(.caption.weight(.medium))
+                    if app.masterLinked {
+                        Image(systemName:"link").foregroundStyle(sea).accessibilityLabel("Mac volume linked")
+                    }
+                    Level(volume:$app.mix.master,muted:$app.mix.muted,label:"all speakers")
+                }
+            } else { master }
+            statusArea
+            tabPicker
+            currentPage
+        }
+    }
     var body: some View {
-        VStack(spacing:12) {
-            header
-            if app.wizard {
-                ScrollView { CalibrationView(app:app) }
-            } else if app.tab=="Guide" {
-                GuideView(app:app)
-            } else {
-            master
-            if app.systemOutput == .selected || app.nativeSelected {
-                Button("Mac → HMH AudioSync · Stop Sync-এর আগে Mac Output বদলান") {
-                    openSettings("com.apple.Sound-Settings.extension")
-                }.buttonStyle(.link).font(.callout)
+        GeometryReader { bounds in
+            let wide = !compact && bounds.size.width >= 940
+            VStack(spacing:compact ? 6:(wide ? 24:12)) {
+                if compact { trayHeader } else { header }
+                if app.wizard {
+                    ScrollView { CalibrationView(app:app) }.frame(maxWidth:760)
+                } else if app.tab=="Scenes" {
+                    SceneManager(app:app).frame(maxWidth:760)
+                } else if app.tab=="Guide" {
+                    GuideView(app:app).frame(maxWidth:760)
+                } else if wide {
+                    wideMixer
+                } else {
+                    stackedMixer
+                }
             }
-            if app.tab != "Live" && app.tab != "Mac" { messages }
-            Picker("Mixer",selection:$app.tab) {
-                Text("Outputs").tag("Outputs")
-                Text("Apps").tag("Apps")
-                Text("Sound").tag("Sound")
-                Text("Live").tag("Live")
-                Text("Mac").tag("Mac")
-            }.pickerStyle(.segmented).labelsHidden()
-            if app.tab == "Apps" { applications }
-            else if app.tab == "Sound" { SoundView(app:app) }
-            else if app.tab == "Live" { LiveView(app:app) }
-            else if app.tab == "Mac" { MacOutputView(app:app) }
-            else { outputList }
-            }
-        }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
-            .background(.regularMaterial).tint(sea)
+            .controlSize(compact ? .small:.regular)
+            .padding(compact ? 10:(wide ? 30:16))
+            .frame(maxWidth:1240,maxHeight:.infinity,alignment:.top)
+            .frame(maxWidth:.infinity,maxHeight:.infinity)
+        }.background(.regularMaterial).tint(sea)
     }
     private func rows(online: Bool) -> some View {
         ForEach(app.mix.roomIDs(app.connected,online:online),id:\.self) { key in
@@ -441,24 +578,29 @@ struct MixerView: View {
                     if let index=app.mix.rooms.firstIndex(where: { $0.id == key }) {
                         app.mix.rooms[index]=value
                     }
-                }))
+                }),tray:compact)
             }
         }
     }
     private var outputList: some View {
-        VStack(spacing:8) {
-            if app.mix.hasSavedRoutes {
-                Picker("Playback",selection:Binding(get:{ app.mix.allAppsTogether == true },set:{ app.mix.allAppsTogether=$0 })) {
+        VStack(spacing:compact ? 4:8) {
+            if app.mix.hasSavedRoutes || !app.mix.locks.isEmpty {
+                Picker("Playback",selection:Binding(get:{ app.mix.allAppsTogether == true },set:{ app.groupMode($0) })) {
                     Text("All apps").tag(true)
                     Text("App routes").tag(false)
                 }.pickerStyle(.segmented).disabled(app.busy)
-                Text(app.mix.hasRoutes ? "টিক দেওয়া সব ডিভাইসে একসঙ্গে শুনতে All apps বাছুন।" :
-                     "সব অ্যাপ টিক দেওয়া গ্রুপে বাজবে। আগের রুট সেভ আছে।")
-                    .font(.callout).foregroundStyle(.secondary)
+                if !compact {
+                    Text(app.mix.allAppsTogether != true ? "টিক দেওয়া সব ডিভাইসে একসঙ্গে শুনতে All apps বাছুন।" :
+                         "সব অ্যাপ টিক দেওয়া গ্রুপে বাজবে। আগের রুট সেভ আছে।")
+                        .font(.callout).foregroundStyle(.secondary)
+                }
+            }
+            if !app.mix.locks.isEmpty {
+                Label("Private · locked apps stay on headphones",systemImage:"lock.fill").font(.caption)
             }
             picker
             ScrollView {
-                VStack(spacing:6) {
+                VStack(spacing:compact ? 4:6) {
                     rows(online:true)
                     ForEach(app.informationOnly) { device in
                         HStack {
@@ -467,7 +609,7 @@ struct MixerView: View {
                             Spacer()
                             Text(device.uid == SystemOutput.nativeUID ? "Native · Mac" : device.uid == SystemOutput.uid ? "Legacy · Mac" : "Unavailable")
                                 .font(.caption).foregroundStyle(.secondary)
-                        }.padding(10).background(.background.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
+                        }.padding(compact ? 5:10).background(.background.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
                     }
                     if app.connected.isEmpty {
                         Text("No playable outputs online").foregroundStyle(.secondary)
@@ -494,6 +636,7 @@ func openSettings(_ name:String) {
 }
 
 private struct CalibrationView: View {
+    @Environment(\.controlSize) private var size
     @ObservedObject var app: Controller
     var body: some View {
         VStack(alignment:.leading,spacing:16) {
@@ -551,16 +694,20 @@ private struct CalibrationView: View {
                     Button("Apply delays") { app.applyCalibration() }.buttonStyle(.borderedProminent)
                 }
             }
-        }.padding(12).frame(maxWidth:.infinity).fixedSize(horizontal:false,vertical:true)
+        }.padding(size == .small ? 4:12).frame(maxWidth:.infinity).fixedSize(horizontal:false,vertical:true)
     }
 }
 
 private struct MacOutputView: View {
     @ObservedObject var app: Controller
+    @Environment(\.controlSize) private var size
+    private var compact: Bool { size == .small }
     var body: some View {
         ScrollView {
-            VStack(alignment:.leading,spacing:13) {
-                Label("HMH AudioSync",systemImage:"desktopcomputer").font(.title2.bold())
+            VStack(alignment:.leading,spacing:compact ? 7:13) {
+                LoginControl(app:app)
+                Divider()
+                if !compact { Label("HMH AudioSync",systemImage:"desktopcomputer").font(.title2.bold()) }
                 Text(app.masterIssue ? "Mac controls unavailable" : app.masterLinked ? "Mac volume linked" :
                     app.nativeAvailable ? "Native driver available" : app.editingOutput ? "Updating…" : app.systemOutput.label)
                     .font(.headline).foregroundStyle(sea)
@@ -581,10 +728,14 @@ private struct MacOutputView: View {
                 if !app.nativeAvailable && (app.systemOutput == .missing || app.systemOutput == .offline || app.systemOutput == .conflict) {
                     Text("BlackHole 2ch ও Audio MIDI Setup পরীক্ষা করুন। অন্য ডিভাইস বেছে রেখেও Start Sync ব্যবহার করতে পারবেন।")
                 }
-                Text("১। Outputs থেকে স্পিকার বেছে Start Sync চাপুন।")
-                Text("২। চাইলে Sound → Output থেকে HMH AudioSync বাছুন। Apps থেকে প্রতিটি অ্যাপের গন্তব্য ঠিক করুন।")
+                if compact {
+                    Text("Start Sync চালিয়ে Sound → Output থেকে HMH AudioSync বাছুন।")
+                } else {
+                    Text("১। Outputs থেকে স্পিকার বেছে Start Sync চাপুন।")
+                    Text("২। চাইলে Sound → Output থেকে HMH AudioSync বাছুন। Apps থেকে প্রতিটি অ্যাপের গন্তব্য ঠিক করুন।")
+                }
                 Button("Open Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }
-                Text("৩। Stop Sync বা Quit করার আগে Sound থেকে আগের স্পিকারটি আবার বাছুন। সিঙ্ক বন্ধ থাকলে এই ভার্চুয়াল আউটপুটে কিছু শোনা যাবে না।")
+                Text("Stop Sync বা Quit করার আগে Sound থেকে আগের স্পিকারটি আবার বাছুন। সিঙ্ক বন্ধ থাকলে এই ভার্চুয়াল আউটপুটে কিছু শোনা যাবে না।")
                 Divider()
                 Text("Native ডিভাইসে BlackHole লাগে না। পুরোনো আউটপুট BlackHole 2ch ব্যবহার করে। অন্য রেকর্ডিং অ্যাপে ওই ইনপুট বাছলে সেটি অডিও পেতে পারে। AudioSync নিজে Mac-এর ডিফল্ট বদলায় না।")
                     .font(.callout).foregroundStyle(.secondary)
@@ -601,7 +752,7 @@ private struct MacOutputView: View {
                     }
                 }
             }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
-                .padding(14).background(.background.opacity(0.6),in:RoundedRectangle(cornerRadius:14))
+                .font(compact ? .callout:.body).padding(compact ? 7:14).background(.background.opacity(0.6),in:RoundedRectangle(cornerRadius:14))
         }
     }
 }

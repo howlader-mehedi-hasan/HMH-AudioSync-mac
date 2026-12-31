@@ -1,4 +1,4 @@
-# HMH AudioSync 2.6
+# HMH AudioSync 2.7
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. System volume linking requires the separate native output driver. The older aggregate uses BlackHole 2ch.
 
@@ -6,9 +6,19 @@ A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the targ
 
 ## Start and check playback
 
-Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.6.
+Each launch opens a Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.7.
 
 Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+
+## New controls in 2.7
+
+- **Apps → Routing Matrix** in the detailed window edits the same per-app routes as the compact picker. The first edit copies the default selection. Dots show per-app contributions to each destination before output gain and DSP. **Why silent?** uses input activity, route assignments, mute, Solo and output peaks.
+- **Scenes** saves room and app settings, effects and manual delay. Recall preserves current master volume and mute, calibration, aliases and private locks. **Undo scene change** is session-only. **Solo** isolates one app or output temporarily without overwriting saved settings.
+- **Private** pins an app to an explicitly chosen stereo Bluetooth, USB or wired endpoint. Verify the selected device is really a headset. Locks take precedence even in All apps mode. This protection depends on an active capture session and is lost if capture stops.
+- **Auto Duck** uses post-app-gain audio from Priority sources on each destination to reduce Lower music sources on that destination by about 12 dB. The envelope has an 18 ms attack, 250 ms hold and 420 ms release. It detects audio activity, including notifications.
+- Star an app and use **Scenes → Save & manage scenes…** to assign global ⌃⌥⌘1 through ⌃⌥⌘9 to favorite mutes or scene changes. Keys are opt-in. No keyboard event monitor is used.
+- **Live → Sync check** shows the last two applied measurements and completed verification gaps. **Mac → Open at Login** registers the main app only after an explicit toggle. If macOS requires approval, use **Open Login Items…**. Login starts in standby.
+- Store scenes, favorite names, shortcut assignments and measurements in the local AudioSync.library preferences entry. The existing AudioSync.mix entry stays compatible through optional fields.
 
 ## Native master volume
 
@@ -20,13 +30,13 @@ Build with `make driverpkg` to produce `.build/HMH-AudioSync-Driver.pkg` and `.b
 
 ## Checked group and saved app routes
 
-**Start Sync** plays the checked group. **Start App Mix** indicates app-specific routing. The master panel identifies overrides and offers **Use all checked outputs**. That action suspends per-app destination restrictions for all apps, including calls. Gain and mute stay in place. **App routes** restores saved destinations. Mode changes reuse the tap layout when the client list is identical. Live reports unmuted, checked devices with no signal when another output has audio.
+**Start Sync** plays the checked group. **Start App Mix** indicates app-specific routing. The master panel identifies overrides and offers **Use all checked outputs**. That action suspends per-app destination restrictions except for explicitly locked Private outputs. Gain and mute stay in place. **App routes** restores saved destinations. Mode changes reuse the tap layout when the client list is identical. Live reports unmuted, checked devices with no signal when another output has audio.
 
 On the first upgrade, if every saved explicit route is nonempty and contained in the currently checked, connected group, and a route excludes some of those outputs, the mixer opens in All apps mode. Explicitly silent, disconnected or outside-group routes prevent this migration. No audio starts on launch. Starting sync or editing settings saves the mode so later explicit changes are respected.
 
 ## Menu bar and Mac output
 
-Click the waveform to open the full dropdown mixer. Its tabs, guide, inline calibration and regular window use a single controller. Click outside to dismiss or use **… → Open Mixer Window**. Closing either view leaves audio running.
+Click the waveform for a compact mixer. Use the diagonal arrows to expand the current tab to full screen or **… → Open Mixer Window** for the windowed mixer. Right-click or Control-click the waveform for the same menu as **…**. Both views share one controller. Dismissing the popover or closing the window leaves audio running.
 
 The **Mac** tab also manages a legacy persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The mixer lists this aggregate as information only. BlackHole can be explicitly selected as a virtual destination. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
 
@@ -36,9 +46,9 @@ Select physical speakers and start sync before optionally choosing HMH AudioSync
 
 Connect Bluetooth speakers in macOS or plug in a display (HDMI / DisplayPort), USB audio device, or 3.5 mm headphones / line out. Pick any combination in **Outputs** and choose **Start Sync**. New devices start unchecked. Each output has its own volume, mute, test tone, name, and delay. Saved Bluetooth groups from 1.0 continue to work. Only selected outputs rejoin automatically during a session. Bluetooth pairing and the macOS default output remain under system control.
 
-**Online** shows non-hidden registered Core Audio outputs before saved **Offline** entries. This includes built-in speakers with a distinct logical identity from the 3.5 mm jack, AirPlay when exposed by HAL, explicitly selected virtual outputs, other output transports and public audio groups. Private mixer devices and input-only clients are omitted. Device names track HAL changes while room aliases are retained. Unavailable or unverified groups and the mixer’s own published output are informational only. When more than four outputs are online click a name or its adjustment icon for the full controls.
+**Online** shows non-hidden registered Core Audio outputs before saved **Offline** entries. This includes built-in speakers with a distinct logical identity from the 3.5 mm jack, AirPlay when exposed by HAL, explicitly selected virtual outputs, other output transports and public audio groups. Private mixer devices and input-only clients are omitted. Device names track HAL changes while room aliases are retained. Unavailable or unverified groups and the mixer’s own published output are informational only. In the compact mixer click a name or its adjustment icon for the full controls.
 
-**Select speakers** excludes virtual and aggregate destinations. Choosing a group unchecks its members and vice versa. A conflicting app-specific group and member cannot be opened together. **All apps** temporarily bypasses saved destination overrides, including empty routes, while retaining app gain and mute. **App routes** restores them. If there are no overrides all sources already follow the selected group. Selection changes can briefly interrupt playback while streams reopen. The last deselection holds capture silent until an output returns or sync stops.
+**Select speakers** excludes virtual and aggregate destinations. Choosing a group unchecks its members and vice versa. A conflicting app-specific group and member cannot be opened together. **All apps** temporarily bypasses saved destination overrides, including empty routes, while retaining private locks, app gain and mute. **App routes** restores them. If there are no overrides all sources already follow the selected group. Selection changes can briefly interrupt playback while streams reopen. The last deselection holds capture silent until an output returns or sync stops.
 
 ## App destinations
 
@@ -93,4 +103,4 @@ The global process tap excludes this app and suppresses the original signal whil
 
 The microphone wizard uses a USB or built-in input in short capture windows. It correlates three chirps against the microphone signal and refuses measurements with more than 10 ms of variation. Apply saves one compatible group of room measurements. Verify performs a second walk with the new delays enabled. The user must carry the same microphone between listening positions. Changes in Bluetooth buffering or room position may require repeating this step.
 
-The app stores group IDs, aliases, volume, mute, microphone choice and timing locally in UserDefaults. It does not store captured audio. TestSignal.swift produces only a generated test file. Bluetooth pairing remains in macOS. Protected media and exclusive device routing may prevent capture. AudioSync does not control speaker hardware volume or intercept the keyboard.
+The app stores group IDs, aliases, volume, mute, microphone choice and timing locally in UserDefaults. It does not store captured audio. TestSignal.swift produces only a generated test file. Bluetooth pairing remains in macOS. Protected media and exclusive device routing may prevent capture. AudioSync does not control speaker hardware volume. It registers only your chosen shortcuts.

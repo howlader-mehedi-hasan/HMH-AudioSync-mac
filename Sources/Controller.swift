@@ -1,6 +1,16 @@
 import AppKit
 import AVFoundation
 import SwiftUI
+import ServiceManagement
+
+struct LoginService {
+    let status: () -> SMAppService.Status
+    let request: (Bool) throws -> Void
+    static let mac = LoginService(status:{ SMAppService.mainApp.status },request:{ enable in
+        if enable { try SMAppService.mainApp.register() }
+        else { try SMAppService.mainApp.unregister() }
+    })
+}
 
 protocol Playback: AnyObject {
     var snapshot: SignalSnapshot { get }
@@ -31,6 +41,58 @@ extension Engine: Playback {
 
 @MainActor final class Controller: ObservableObject {
     private let defaults: UserDefaults?
+    private let login: LoginService?
+    @Published var library=MixerLibrary() {
+        didSet {
+            if let data=try? JSONEncoder().encode(library) { defaults?.set(data,forKey:"AudioSync.library") }
+            if library.shortcuts != oldValue.shortcuts { shortcutsChanged?() }
+        }
+    }
+    var shortcutsChanged: (() -> Void)?
+    @Published var unavailableSlots=Set<Int>()
+    @Published var pendingGroup=false
+    @Published var solo: SoloTarget? {
+        didSet {
+            guard solo != oldValue else { return }
+            syncApps()
+            updateLevels()
+        }
+    }
+    struct RouteEdit {
+        let client:AudioApp
+        let previous:Set<String>?
+        let applied:Set<String>?
+    }
+    @Published private(set) var lastRoute: RouteEdit?
+    @Published var matrixOpen=true
+    @Published var newSceneName=""
+    @Published var deletingScene: UUID?
+    @Published var reviewing: String?
+    @Published var undoScene: Mix?
+    @Published private(set) var loginStatus=SMAppService.Status.notRegistered
+    @Published private(set) var loginError: String?
+    var loginRequested: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
+    func refreshLogin() {
+        guard let login else { return }
+        let status=login.status()
+        if status != loginStatus { loginStatus=status; loginError=nil }
+    }
+    func setLogin(_ enable: Bool) {
+        guard let login else { return }
+        refreshLogin()
+        loginError=nil
+        guard enable != loginRequested else { return }
+        do {
+            try login.request(enable)
+            refreshLogin()
+        } catch {
+            refreshLogin()
+            loginError=error.localizedDescription
+        }
+    }
+    func openLoginSettings() { SMAppService.openSystemSettingsLoginItems() }
+    var monitored: InputMix { mix.monitored(solo) }
+
     private let observe: Bool
     private let inventory: () -> [Endpoint]
     private let openPlayback: ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback
@@ -93,6 +155,9 @@ extension Engine: Playback {
                 defaults?.set(data,forKey:"AudioSync.mix")
             }
             updateLevels(previousMix:oldValue)
+            if let edit=lastRoute, mix.locks[edit.client.id] != nil || mix.levels[edit.client.id]?.outputs != edit.applied {
+                lastRoute=nil
+            }
             if mix.inputMix != oldValue.inputMix {
                 syncApps()
                 if requested && (active != oldValue.active(devices) || (active.isEmpty && mix.hasRoutes != oldValue.hasRoutes)) {
@@ -114,15 +179,16 @@ extension Engine: Playback {
     }
     func refreshApps() {
         guard observe else { return }
-        setApps(AudioApp.live(keeping:Set(mix.levels.keys)))
+        setApps(AudioApp.live(keeping:Set(mix.levels.keys).union(library.favorites.keys)))
     }
     func setApps(_ live: [AudioApp]) {
         if live != apps { apps=live; syncApps() }
     }
     private func syncApps(force: Bool = false) {
         guard let e=engine as? Engine else { return }
-        let plan = AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
-        e.updateApps(mix.inputMix,plan:plan)
+        let input=monitored
+        let plan = AppPlan(apps,levels:input.levels,meterAll:true)
+        e.updateApps(input,plan:plan)
         guard plan != preparing else { return }
         cancelApps()
         guard force || e.appPlan != plan else { return }
@@ -134,7 +200,7 @@ extension Engine: Playback {
                 let candidate = try await Task.detached { try Tap(plan) }.value
                 try Task.checkCancellation()
                 guard engine === e else { return }
-                try await e.install(candidate,mix:mix.inputMix)
+                try await e.install(candidate,mix:monitored)
                 appMessage=nil
             } catch {
                 guard !Task.isCancelled else { return }
@@ -177,7 +243,7 @@ extension Engine: Playback {
     }
     var checkedOutputs:[Endpoint] { connected.filter { mix.defaultIDs.contains($0.uid) } }
     var limitedApps:[String] {
-        guard mix.hasRoutes else { return [] }
+        guard mix.hasRoutes && mix.allAppsTogether != true && mix.locks.isEmpty else { return [] }
         let checked=Set(checkedOutputs.map(\.uid))
         return mix.appRows(apps).compactMap { app in
             guard let ids=mix.levels[app.id]?.outputs, !checked.isSubset(of:ids) else { return nil }
@@ -185,7 +251,7 @@ extension Engine: Playback {
         }
     }
     var silentChecked:[String] {
-        guard engine != nil, !busy, signals.output>0.00001 else { return [] }
+        guard engine != nil, !busy, solo == nil, signals.output>0.00001 else { return [] }
         return checkedOutputs.compactMap { device in
             guard !sending.contains(device.uid), (signals.rendered[device.uid] ?? 0)<0.00001,
                   let room=mix.rooms.first(where:{ $0.matches(device) }), mix.gain(room)>0 else { return nil }
@@ -265,9 +331,10 @@ extension Engine: Playback {
     var outputID: UInt32 { HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0)) }
 
     init(defaults: UserDefaults? = .standard, inventory: @escaping () -> [Endpoint] = HAL.devices,
-         observe: Bool = true,
+         observe: Bool = true, login: LoginService? = nil,
          openPlayback: @escaping ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback = { try Engine($0,separate:$1,plan:$2,mix:$3) }) {
         self.observe=observe
+        self.login=login ?? (observe ? .mac:nil)
         self.defaults=defaults
         self.inventory=inventory
         self.openPlayback=openPlayback
@@ -275,6 +342,16 @@ extension Engine: Playback {
         var restored = saved.flatMap { try? JSONDecoder().decode(Mix.self,from:$0) } ?? Mix()
         restored.prepareForLaunch(inventory())
         mix=restored
+        if let data=defaults?.data(forKey:"AudioSync.library"),
+           let saved=try? JSONDecoder().decode(MixerLibrary.self,from:data) { library=saved }
+        if library.measurements.isEmpty, let date=restored.rooms.compactMap(\.measuredAt).max() {
+            var values=[String:Double]()
+            for room in restored.rooms where room.measuredAt==date { values[room.id]=room.measured }
+            if !values.isEmpty {
+                library.measurements=[SyncMeasurement(date:date,mic:"",values:values)]
+            }
+        }
+        refreshLogin()
         refresh()
         guard observe else { return }
         defaultOutputWatch=DefaultOutputWatch { [weak self] in
@@ -289,6 +366,7 @@ extension Engine: Playback {
                 self.syncMacVolume()
                 tick = (tick+1)%5
                 if !self.sleeping && (tick == 0 || (tick == 2 && !self.mix.levels.isEmpty)) { self.refreshApps() }
+                if tick == 0 { self.refreshLogin() }
                 if tick == 0 || self.engine?.routeChanged == true { self.refresh() }
                 self.readMeters()
                 let signal = self.engine?.sending ?? []
@@ -392,6 +470,7 @@ extension Engine: Playback {
         requested=false
         notice=nil
         rebuild()
+        solo=nil
     }
     func rebuild(separate: Bool = false, replaceTap: Bool = false, forceCapture: Bool = false) {
         cancelApps()
@@ -425,7 +504,7 @@ extension Engine: Playback {
         }
         busy=true
         let openPlayback = self.openPlayback
-        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.inputMix.levels,meterAll:true)
+        let inputMix=monitored, plan=AppPlan(apps,levels:inputMix.levels,meterAll:true)
         let previousTask = pending
         pending = Task {
             await previousTask?.value
@@ -480,12 +559,14 @@ extension Engine: Playback {
                 let tone = mix.effectiveTone(room)
                 let prior = previousMix.flatMap { old in old.rooms.first { $0.id == d.uid }.map { old.effectiveTone($0) } }
                 if prior != tone { engine.setTone(i,tone:tone) }
-                engine.set(i,gain:mix.gain(room),delay:ds[d.uid] ?? 0)
+                var gain=mix.gain(room)
+                if case .output(let uid)? = solo, uid != d.uid { gain=0 }
+                engine.set(i,gain:gain,delay:ds[d.uid] ?? 0)
             }
         }
     }
     func test(_ uid: String) {
-        guard testing == nil, !busy, !wizard,
+        guard testing == nil, !busy, !wizard, solo == nil,
               let room=mix.rooms.first(where: { $0.id == uid }),
               let d=devices.first(where: { room.matches($0) }) else { return }
         error=nil
@@ -509,7 +590,7 @@ extension Engine: Playback {
         }
     }
     func beginWizard() {
-        guard engine != nil else { return }
+        guard engine != nil, solo == nil else { return }
         readings=[:]
         verifying=false
         verification=nil
@@ -575,6 +656,7 @@ extension Engine: Playback {
                 if next == nil && verifying {
                     let values=readings.values.map(\.ms)
                     verification=(values.max() ?? 0)-(values.min() ?? 0)
+                    if !library.measurements.isEmpty { library.measurements[0].verifiedGap=verification }
                 }
             } catch is CancellationError {} catch {
                 if !Task.isCancelled { calError=error.localizedDescription }
@@ -584,11 +666,180 @@ extension Engine: Playback {
     func applyCalibration() {
         guard next == nil, !verifying, !readings.isEmpty else { return }
         do {
-            try mix.apply(readings.mapValues(\.ms))
+            let values=readings.mapValues(\.ms)
+            try mix.apply(values)
+            let measurement=SyncMeasurement(date:Date(),mic:calibrationMic ?? "",values:values)
+            library.measurements=[measurement]+Array(library.measurements.prefix(1))
             notice="Room delays saved. Recheck after moving a speaker."
             readings=[:]
             verifying=true
             calError=nil
         } catch { calError=error.localizedDescription }
+    }
+}
+
+extension Controller {
+    var editable: Bool { !busy && !wizard && testing == nil && !editingOutput }
+    var clients: [AudioApp] {
+        var rows=mix.appRows(apps)
+        for (id,name) in library.favorites where !rows.contains(where:{ $0.id==id }) {
+            rows.append(AudioApp(id:id,name:name,processes:[]))
+        }
+        return rows.sorted {
+            let a=library.favorites[$0.id] != nil, b=library.favorites[$1.id] != nil
+            if a != b { return a }
+            if $0.processes.isEmpty != $1.processes.isEmpty { return !$0.processes.isEmpty }
+            return $0.name == $1.name ? $0.id < $1.id : $0.name.localizedStandardCompare($1.name) == .orderedAscending
+        }
+    }
+    func favorite(_ client:AudioApp) {
+        if library.favorites[client.id] == nil { library.favorites[client.id]=client.name }
+        else {
+            assign(nil,to:.mute(client.id))
+            library.favorites[client.id]=nil
+        }
+    }
+    func assign(_ slot:Int?, to action:MixerShortcut) {
+        var values=library.shortcuts.filter { $0.value != action }
+        if let slot, (1...9).contains(slot) {
+            guard values[slot] == nil else { error="Shortcut already in use."; return }
+            values[slot]=action
+        }
+        library.shortcuts=values
+    }
+    func runShortcut(_ slot:Int) {
+        guard editable, let action=library.shortcuts[slot] else { return }
+        switch action {
+        case .mute(let id):
+            guard let name=library.favorites[id] else { return }
+            var level=mix.levels[id] ?? AppLevel()
+            level.name=name
+            level.muted.toggle()
+            mix.setApp(id,level)
+        case .scene(let id):
+            if let scene=library.scenes.first(where:{ $0.id==id }) { recall(scene) }
+        }
+    }
+
+    func saveScene(_ title:String) {
+        let label=String(title.trimmingCharacters(in:.whitespacesAndNewlines).prefix(48))
+        guard editable, !label.isEmpty else { return }
+        guard !library.scenes.contains(where:{ $0.name.caseInsensitiveCompare(label) == .orderedSame }) else {
+            error="Scene name already exists. Choose Update to replace it."
+            return
+        }
+        library.scenes.append(MixerScene(name:label,mix:mix))
+    }
+    func removeScene(_ id:UUID) {
+        assign(nil,to:.scene(id))
+        library.scenes.removeAll { $0.id==id }
+    }
+    func recall(_ scene:MixerScene, undo:Bool=false) {
+        guard editable else { return }
+        let next=scene.restored(over:mix)
+        guard compatible(next) else { return }
+        undoScene=undo ? nil : mix
+        lastRoute=nil
+        pendingGroup=false
+        mix=next
+        solo=nil
+        if !mix.locks.isEmpty { notice="Private listening stays locked across scenes." }
+        if tab == "Scenes" { tab="Outputs" }
+    }
+    func compatible(_ next:Mix) -> Bool {
+        if Endpoint.overlaps(next.active(devices)) {
+            error="Choose the speaker group or its members. Check Outputs and app routes."
+            return false
+        }
+        return true
+    }
+    func groupMode(_ together:Bool, confirmed:Bool=false) {
+        if together && !mix.locks.isEmpty && !confirmed { pendingGroup=true; return }
+        pendingGroup=false
+        var next=mix
+        next.allAppsTogether=together
+        if compatible(next) { mix=next }
+    }
+    func pin(_ client:AudioApp, to uid:String?) {
+        guard editable else { return }
+        if let uid, !connected.contains(where:{ $0.uid==uid && $0.supportsHeadphones }) { return }
+        var next=mix
+        var locks=next.locks
+        let old=locks[client.id]
+        locks[client.id]=uid
+        next.privateOutputs=locks
+        var level=next.levels[client.id] ?? AppLevel()
+        level.name=client.name
+        // On unlock retain the headphone destination until the user edits it.
+        if uid == nil, let old {
+            level.outputs=[old]
+            next.allAppsTogether=false
+        }
+        next.setApp(client.id,level)
+        if compatible(next) { mix=next }
+    }
+    func changeRoute(_ client:AudioApp, device:String?) {
+        guard editable, mix.locks[client.id] == nil, mix.allAppsTogether != true else { return }
+        if let device, !connected.contains(where:{$0.uid==device}),
+           !(mix.levels[client.id]?.outputs ?? mix.defaultIDs).contains(device) { return }
+        var next=mix
+        if let device { next.toggleRoute(client,device:device) }
+        else {
+            var level=next.levels[client.id] ?? AppLevel()
+            level.outputs=nil
+            next.setApp(client.id,level)
+        }
+        if compatible(next) {
+            lastRoute=RouteEdit(client:client,previous:mix.levels[client.id]?.outputs,applied:next.levels[client.id]?.outputs)
+            mix=next
+        }
+    }
+    var canUndoRoute:Bool {
+        guard let edit=lastRoute, editable, mix.allAppsTogether != true else { return false }
+        return mix.locks[edit.client.id] == nil && mix.levels[edit.client.id]?.outputs == edit.applied
+    }
+    func undoRoute() {
+        guard let edit=lastRoute, canUndoRoute else { return }
+        var next=mix
+        var level=next.levels[edit.client.id] ?? AppLevel()
+        level.name=edit.client.name
+        level.outputs=edit.previous
+        next.setApp(edit.client.id,level)
+        if compatible(next) { lastRoute=nil; mix=next }
+    }
+    func soloName(_ target:SoloTarget) -> String {
+        switch target {
+        case .app(let key): return clients.first { $0.id==key }?.name ?? key
+        case .output(let uid): return title(uid)
+        }
+    }
+    func whySilent(_ room:Room) -> String {
+        guard connected.contains(where:room.matches) else { return "Offline · এই ডিভাইসটি আবার সংযুক্ত করুন।" }
+        if let error { return error }
+        if !requested { return "Standby · Start Sync চাপুন।" }
+        if busy { return "Connecting…" }
+        if mix.muted || mix.master==0 { return "Master মিউট অথবা শূন্য।" }
+        if room.muted || room.volume==0 { return "এই স্পিকারের ভলিউম মিউট অথবা শূন্য।" }
+        if case .output(let id)? = solo, id != room.id { return "Solo → "+title(id) }
+        if let solo, case .app(let id)=solo, !(monitored.levels[id]?.outputs ?? []).contains(room.id) {
+            return "Solo → "+soloName(solo)+" · এই আউটপুটে রুট নেই।"
+        }
+        if stalled { return "অডিও ফ্রেম থেমেছে। Re-Sync চাপুন।" }
+        if (signals.rendered[room.id] ?? 0)>0.00001 { return "Output বাফারে সিগন্যাল আছে। স্পিকারের নিজস্ব ভলিউম পরীক্ষা করুন।" }
+        let input=monitored
+        let live=apps.filter { (inputPeak($0.id) ?? 0)>0.00001 }
+        var blocked=[String]()
+        for app in live {
+            let level=input.levels[app.id] ?? AppLevel()
+            let destinations=level.outputs ?? input.defaults
+            if level.gain==0 { blocked.append(app.name+" · muted / 0%") }
+            else if !destinations.contains(room.id) {
+                let names=destinations.sorted().map { title($0) }.joined(separator:", ")
+                blocked.append(app.name+" → "+(names.isEmpty ? "No outputs":names))
+            } else { return "ইনপুট ও রুট আছে। Live মিটার, Re-Sync ও স্পিকারের Test দেখুন।" }
+        }
+        if !blocked.isEmpty { return blocked.joined(separator:" · ") }
+        if !active.contains(where:room.matches) { return "কোনো রুট নেই। Outputs বা Apps থেকে বাছুন।" }
+        return advice
     }
 }

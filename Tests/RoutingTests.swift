@@ -1,4 +1,5 @@
 import CoreAudio
+import ServiceManagement
 import Foundation
 
 // The real controller drives this sink without touching system audio, defaults or power state.
@@ -251,6 +252,19 @@ private final class Sink: Playback {
         online=[bt,usb,dp]
         app.refresh()
         try await settle([bt,usb])
+        let captured=sink.snapshot.captured+512
+        sink.snapshot=SignalSnapshot(captured:captured,frames:[captured],raw:[0,0.3,0],sources:[chrome.id,spotify.id])
+        app.readMeters()
+        let btRoom=app.mix.rooms.first(where:{ $0.id==bt.uid })!
+        let savedMute=app.mix.muted
+        app.mix.muted=false
+        precondition(app.whySilent(btRoom).contains("Chrome") && app.whySilent(btRoom).contains(hdmi.name))
+        let savedRooms=app.mix.rooms
+        app.solo = .output(usb.uid)
+        precondition(sink.settings[bt.uid]?.0==0 && app.whySilent(btRoom).contains("Solo"))
+        app.solo=nil
+        precondition(app.mix.rooms==savedRooms && sink.settings[bt.uid]?.0==app.mix.gain(btRoom))
+        app.mix.muted=savedMute
         let guarded=AppPlan(app.apps,levels:app.mix.levels)
         precondition(guarded.guarded && guarded.matrix(app.mix.inputMix,devices:app.active)==[0,0,1,0,0,1])
         online=[dp]
@@ -298,6 +312,83 @@ private final class Sink: Playback {
         precondition(app.mix.levels==preserved && app.mix.hasRoutes)
         print("PASS: five concurrent outputs, uncheck all holds silence, one group with saved app route restoration")
         app.stop()
+        let tools=Controller(defaults:nil,inventory:{ [bt,hdmi,jack] },observe:false)
+        tools.setApps([chrome,spotify])
+        tools.mix.discover([bt,hdmi,jack])
+        tools.mix.choose(bt.uid,selected:true,devices:tools.connected)
+        tools.mix.choose(hdmi.uid,selected:true,devices:tools.connected)
+        tools.changeRoute(chrome,device:bt.uid)
+        precondition(tools.mix.levels[chrome.id]?.outputs==[hdmi.uid])
+        tools.changeRoute(chrome,device:hdmi.uid)
+        precondition(tools.mix.levels[chrome.id]?.outputs==[])
+        tools.undoRoute()
+        precondition(tools.mix.levels[chrome.id]?.outputs==[hdmi.uid] && !tools.canUndoRoute)
+        tools.changeRoute(chrome,device:nil)
+        precondition(tools.mix.levels[chrome.id]==nil)
+        tools.mix.setApp(spotify.id,AppLevel(outputs:[bt.uid],duck:.music))
+        tools.mix.setApp(chrome.id,AppLevel(duck:.priority))
+        let both=AppPlan([chrome,spotify],levels:tools.monitored.levels,meterAll:true)
+        precondition(both.matrix(tools.monitored,devices:[bt,hdmi])==[0,2,3,0,2,0])
+        tools.saveScene("Desk")
+        let desk=tools.library.scenes[0]
+        tools.mix.master=0.17
+        tools.mix.muted=true
+        try tools.mix.apply([bt.uid:125,hdmi.uid:29])
+        tools.pin(chrome,to:jack.uid)
+        tools.groupMode(true)
+        precondition(tools.pendingGroup && tools.mix.allAppsTogether != true)
+        tools.groupMode(true,confirmed:true)
+        precondition(tools.mix.inputMix.levels[chrome.id]?.outputs==[jack.uid])
+        precondition(both.matrix(tools.monitored,devices:[bt,hdmi])==[0,0,3,0,0,3])
+        tools.assign(2,to:.scene(desk.id))
+        tools.runShortcut(2)
+        precondition(tools.mix.master==0.17 && tools.mix.muted && tools.mix.locks[chrome.id]==jack.uid)
+        precondition(tools.mix.hasCalibration([bt,hdmi]) && tools.mix.levels[spotify.id]?.outputs==[bt.uid])
+        let originalMix=tools.mix
+        tools.solo = .app(spotify.id)
+        precondition(both.matrix(tools.monitored,devices:[bt,hdmi,jack])==[0,0,3,0,0,0,0,0,0])
+        tools.solo=nil
+        precondition(tools.mix==originalMix)
+        tools.favorite(spotify)
+        tools.assign(1,to:.mute(spotify.id))
+        tools.runShortcut(1)
+        precondition(tools.clients.first?.id==spotify.id && tools.mix.levels[spotify.id]?.muted==true)
+        tools.favorite(spotify)
+        precondition(tools.library.shortcuts[1]==nil)
+        tools.pin(chrome,to:nil)
+        precondition(tools.mix.locks.isEmpty && tools.mix.levels[chrome.id]?.outputs==[jack.uid])
+        let measurement=SyncMeasurement(date:Date(),mic:"input",values:[bt.uid:125,hdmi.uid:29])
+        precondition(measurement.changed([bt]) && !measurement.changed([hdmi,bt]))
+        tools.library.measurements=[measurement]
+        let decoded=try JSONDecoder().decode(MixerLibrary.self,from:JSONEncoder().encode(tools.library))
+        precondition(decoded==tools.library)
+        tools.removeScene(desk.id)
+        precondition(tools.library.shortcuts.isEmpty)
+        tools.setLogin(true)
+        precondition(!tools.loginRequested)
+        var systemStatus=SMAppService.Status.notRegistered
+        var registered=[Bool]()
+        var refused=false
+        let fakeLogin=LoginService(status:{systemStatus},request:{ enable in
+            if refused { throw AudioFailure("Registration failed") }
+            registered.append(enable)
+            systemStatus=enable ? .requiresApproval:.notRegistered
+        })
+        let loginApp=Controller(defaults:nil,inventory:{ [] },observe:false,login:fakeLogin)
+        precondition(registered.isEmpty)
+        loginApp.setLogin(true)
+        precondition(loginApp.loginStatus == .requiresApproval && loginApp.loginRequested)
+        systemStatus = .enabled
+        loginApp.refreshLogin()
+        loginApp.setLogin(true)
+        precondition(loginApp.loginStatus == .enabled && registered==[true])
+        loginApp.setLogin(false)
+        precondition(!loginApp.loginRequested && registered==[true,false])
+        refused=true
+        loginApp.setLogin(true)
+        precondition(loginApp.loginError != nil && !loginApp.loginRequested)
+        print("PASS: simulated Login Items approval, external change, unregistration and rejection")
+        print("PASS: routing grid, private lock, scenes, solo, duck roles, favorites, shortcuts and sync history")
         print("PASS: explicit unity routing, unplug/rejoin, no fallback, offline wake, app PID replacement and live switch")
         print("PASS: simulated unplug, same-UID speaker switch, saved-only rejoin, sleep/wake, held audio and stop")
     }

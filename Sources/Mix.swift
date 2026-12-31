@@ -72,6 +72,9 @@ struct Mix: Codable, Equatable {
     var apps: [String:AppLevel]?
     var allAppsTogether: Bool?
     var routingRevision: Int?
+    // A lock is independent of previously saved routes, All apps and scene recall.
+    var privateOutputs: [String:String]?
+    var locks: [String:String] { privateOutputs ?? [:] }
     // 2.4 could show four selected speakers while an earlier destination list
     // silently restricted a player to two. Resolve this once in standby.
     mutating func prepareForLaunch(_ devices:[Endpoint]) {
@@ -89,22 +92,23 @@ struct Mix: Codable, Equatable {
     var levels: [String:AppLevel] { apps ?? [:] }
     mutating func setApp(_ key: String, _ level: AppLevel) {
         var values = levels
-        values[key] = level.outputs == nil && level.volume == 1 && !level.muted ? nil : level
+        values[key] = level.outputs == nil && level.volume == 1 && !level.muted && level.duck == nil && locks[key] == nil ? nil : level
         apps = values
     }
 
-    var explicitIDs: Set<String> { levels.values.reduce(into:Set<String>()) { $0.formUnion($1.outputs ?? []) } }
+    var explicitIDs: Set<String> { levels.values.reduce(into:Set(locks.values)) { $0.formUnion($1.outputs ?? []) } }
     var defaultIDs: Set<String> { Set(rooms.filter(\.selected).map(\.id)) }
     var inputMix: InputMix {
-        let actual=allAppsTogether == true ? levels.mapValues { saved in
+        var actual=allAppsTogether == true ? levels.mapValues { saved in
             var value=saved
             value.outputs=nil
             return value
         } : levels
+        for (key,id) in locks { actual[key,default:AppLevel()].outputs=[id] }
         return InputMix(defaults:defaultIDs,levels:actual)
     }
     var hasSavedRoutes: Bool { levels.values.contains { $0.outputs != nil } }
-    var hasRoutes: Bool { allAppsTogether != true && hasSavedRoutes }
+    var hasRoutes: Bool { !locks.isEmpty || (allAppsTogether != true && hasSavedRoutes) }
     // Sort only the presentation. The engine keeps its stable room and channel order.
     func roomIDs(_ devices:[Endpoint], online:Bool) -> [String] {
         rooms.filter { room in devices.contains(where:room.matches) == online }
@@ -150,7 +154,7 @@ struct Mix: Codable, Equatable {
         }
     }
     func active(_ devices: [Endpoint]) -> [Endpoint] {
-        let used=hasRoutes ? defaultIDs.union(explicitIDs) : defaultIDs
+        let used=inputMix.levels.values.reduce(into:defaultIDs) { $0.formUnion($1.outputs ?? []) }
         return rooms.filter { used.contains($0.id) }.compactMap { room in devices.first { room.matches($0) } }
     }
     func gain(_ room: Room) -> Double {
@@ -186,4 +190,96 @@ struct Mix: Codable, Equatable {
             }
         }
     }
+}
+
+enum SoloTarget: Equatable {
+    case app(String), output(String)
+}
+
+extension Mix {
+    // Solo is a listening overlay. Never rewrite a saved volume, mute or route.
+    func monitored(_ solo: SoloTarget?) -> InputMix {
+        let base=inputMix
+        guard case .app(let id)? = solo else { return base }
+        var isolated=base.levels.mapValues { level -> AppLevel in
+            var copy=level
+            copy.outputs=[]
+            return copy
+        }
+        var only=base.levels[id] ?? AppLevel()
+        only.outputs=only.outputs ?? base.defaults
+        isolated[id]=only
+        return InputMix(defaults:[],levels:isolated)
+    }
+
+    mutating func toggleRoute(_ client: AudioApp, device: String) {
+        guard locks[client.id] == nil else { return }
+        var level=levels[client.id] ?? AppLevel()
+        level.name=client.name
+        if level.outputs == nil { level.outputs=defaultIDs }
+        level.select(device)
+        setApp(client.id,level)
+        allAppsTogether=false
+    }
+}
+
+struct MixerScene: Identifiable, Codable, Equatable {
+    let id: UUID
+    var name: String
+    var snapshot: Mix
+
+    init(name: String, mix: Mix, id: UUID = UUID()) {
+        self.id=id
+        self.name=name
+        snapshot=mix
+    }
+
+    func restored(over current: Mix) -> Mix {
+        var next=current
+        next.allAppsTogether=snapshot.allAppsTogether
+        next.tone=snapshot.tone
+        next.bypassAll=snapshot.bypassAll
+        next.apps=snapshot.apps
+        // Do not revive a forgotten lock or undo a newer privacy choice.
+        for key in current.locks.keys {
+            next.setApp(key,current.levels[key] ?? AppLevel())
+        }
+        for i in next.rooms.indices {
+            let room=next.rooms[i]
+            guard let saved=snapshot.rooms.first(where:{ $0.id==room.id && $0.kind==room.kind }) else {
+                next.rooms[i].selected=false
+                continue
+            }
+            next.rooms[i].selected=saved.selected
+            next.rooms[i].volume=saved.volume
+            next.rooms[i].muted=saved.muted
+            next.rooms[i].manual=saved.manual
+            next.rooms[i].tone=saved.tone
+        }
+        for var saved in snapshot.rooms where !next.rooms.contains(where:{ $0.id==saved.id }) {
+            saved.measured=nil
+            saved.measuredAt=nil
+            next.rooms.append(saved)
+        }
+        return next
+    }
+}
+
+struct SyncMeasurement: Codable, Equatable {
+    var date: Date
+    var mic: String
+    var values: [String:Double]
+    var verifiedGap: Double?
+    func changed(_ devices:[Endpoint]) -> Bool { Set(values.keys) != Set(devices.map(\.uid)) }
+}
+
+enum MixerShortcut: Codable, Equatable {
+    case mute(String), scene(UUID)
+}
+
+struct MixerLibrary: Codable, Equatable {
+    var scenes: [MixerScene]=[]
+    var favorites: [String:String]=[:]
+    var shortcuts: [Int:MixerShortcut]=[:]
+    var measurements: [SyncMeasurement]=[]
 }

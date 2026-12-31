@@ -1,3 +1,60 @@
+# HMH AudioSync 2.7 · ফাইনাল লোকাল বিল্ড
+
+Apple Silicon, macOS 14.2 অথবা পরবর্তী সংস্করণ। অ্যাপটি স্থানীয়ভাবে ad hoc স্বাক্ষরিত। Developer ID অথবা notarization নেই।
+
+- **স্বয়ংক্রিয় পরীক্ষা** — make check সফল। ৪০টি PASS। কৃত্রিম অ্যাপ, স্পিকার, সিগন্যাল ও সিস্টেম সেবা দিয়ে Routing Matrix, Undo, Auto Duck, Solo, Private, Scenes, Why silent, Favorites, শর্টকাটের অ্যাকশন, Sync check এবং Open at Login-এর অনুরোধ, অনুমোদন, বাতিল ও ব্যর্থতার পরীক্ষা হয়েছে। সিস্টেমে কোনো লগইন আইটেম যোগ বা পরিবর্তন করা হয়নি।
+- **অডিও** — দুই আউটপুটে একই সংগীত সিগন্যালের মধ্যে একটির সঙ্গে Priority মিশিয়ে শুধু সেই আউটপুটে মাত্রা কমা এবং পরে আগের মাত্রায় ফেরা যাচাই হয়েছে। মেশানো সিগন্যাল ও ইনপুটের গন্তব্যভিত্তিক মিটার মেমরিতে পরীক্ষা হয়েছে। ৪৪.১ ও ৪৮ কিলোহার্টজের অনুকরণে ঘড়ি সংশোধন পরীক্ষা হয়েছে। বাস্তবে ঘরের স্পিকারে শোনা সময়ের ব্যবধান এই পরীক্ষা দিয়ে জানা যায় না।
+- **মিক্সার** — আলাদা পরীক্ষামূলক কন্ট্রোলার দিয়ে ১৪টি অফস্ক্রিন ভিউ রেন্ডার হয়েছে। ৩৪৪ × ৪৫২ পয়েন্টের ট্রে, ৪৪০ × ৬৫২ উইন্ডো ও ১২৪০ × ৮২০ বড় ভিউ। শিরোনাম ও রাউটিং টেবিলের অবস্থান সংশোধনের পর আবার বিল্ড করে পরীক্ষা হয়েছে। প্রিভিউতে কৃত্রিম ডেটা ব্যবহার হয়েছে।
+- **এই Mac-এ** — পড়ে যাচাই করার সময় আগের ২.৬ অ্যাপ চালু ছিল। নেটিভ ড্রাইভার ডিফল্ট এবং ভলিউম ও মিউট পরিবর্তনযোগ্য ছিল। টেস্ট হোস্টের ড্রাইভার ও ইনস্টল করা ড্রাইভারের এক্সিকিউটেবল একই। ড্রাইভার বদলানো হয়নি। নতুন অ্যাপ চালিয়ে পুরোনো সেশন ব্যাহত করা হয়নি।
+- **যা সরাসরি পরীক্ষা হয়নি** — ২.৭-এ মেনুবারের বাস্তব মাউস ক্লিক, ফুলস্ক্রিনে প্রবেশ, গ্লোবাল শর্টকাট, Apple-এর লগইন অনুমোদন বা পরবর্তী লগইন, বাস্তব কল ও হেডসেট বিচ্ছিন্ন হওয়া এবং স্পিকারে শুনে সিঙ্ক। Private কেবল সচল অডিও ক্যাপচারের সময় প্রযোজ্য।
+
+## স্বয়ংক্রিয় পরীক্ষার ফলাফল
+
+```text
+PASS: signed CFPlugIn factory, UID translation, stereo output-only default eligibility, volume and mute discovery
+PASS: writable scalar/dB, mute, notifications, malformed sizes and nonfinite values
+PASS: multi-client clock, frame period, no PCM rewrite or second gain
+PASS: real plug-in to mixer via test host, 17 steps, reverse writes, mute, no echo, room ratio, detach/rejoin/sleep
+PASS: simultaneous Chrome + Spotify on HDMI, Spotify on two speakers, isolated Zoom headphones, no residual
+PASS: independent input, mix and rendered levels, mute response, rejected channel layout
+PASS: per-room duck attack/hold/release, muted trigger, isolated contribution meters
+PASS: hot routing drops stale data, unaffected outputs continue, isolated mute, hold, resize, default residual
+PASS: simulated HDMI 48 kHz / Bluetooth 44.1 kHz incl. app mix, profiles, spatial, 104 ms correction, modeled gap 0.0000 ms
+PASS: 44100 Hz, spatial 0/50/100%, other stereo output unchanged, same onset, opposite ear +16 frames
+PASS: L/R isolation, Night peak ceiling and linked stereo ratio
+PASS: 44100 Hz, 10 EQ centers +6 dB, bass shelf, +12 dB, linked peak <=0.98, zero-sample onset, dry bypass
+PASS: 48000 Hz, spatial 0/50/100%, other stereo output unchanged, same onset, opposite ear +17 frames
+PASS: L/R isolation, Night peak ceiling and linked stereo ratio
+PASS: 48000 Hz, 10 EQ centers +6 dB, bass shelf, +12 dB, linked peak <=0.98, zero-sample onset, dry bypass
+PASS: capture warmup, residual once, independent app levels, live mute swap
+PASS: distinct stereo channels, volume ratio, mute, delay, room-specific chirps
+PASS: preferred display channels, unused channels silent, adjacent mono/stereo and jack cutoff
+PASS: 10 simulated seconds of 44.1/48 kHz drift, opposing 100 ppm clocks, <1 ms relative cursor error, no hard resets
+PASS: unity app meters group helpers, exclude self and keep residual playback
+PASS: v2.4 two-of-four route reproduced, upgraded, restored once, silent and offline routes preserved
+PASS: Chrome helper and Spotify fixtures, self exclusion, close/rejoin and saved gain
+PASS: guarded app isolation, simultaneous default group, no unassigned fallback during handoff
+PASS: output chooser multi-select, stable saved IDs, closed rows, explicit silence and default reset
+PASS: identity, saved group, reconnect, gain, mute, reported/measured/manual delays and persistence
+PASS: 44100 Hz noisy reflection, 213 ms injected, 212.78911564625852 detected
+PASS: 48000 Hz noisy reflection, 213 ms injected, 212.79166666666666 detected
+PASS: rejected silence, noise-only and inconsistent pulses
+PASS: system output readiness, selection, missing backing, modified aggregate, no self-routing
+PASS: group/member exclusivity, hardware first and renamed output preserves custom alias
+PASS: online then offline, independent built-in and jack keys, AirPlay, virtual, aggregate conflict, hidden/self filtering
+PASS: physical outputs, preferred channels and v1.0 migration
+PASS: guide entry, input/mix/output diagnostics, format and stall recovery, slider activation and explicit bypass
+PASS: mixed controller settings, per-output gain/mute/delay/reset, master and saved routing
+PASS: four profiles, saved balance, bypass, reconnect, unchanged measured delays
+PASS: five concurrent outputs, uncheck all holds silence, one group with saved app route restoration
+PASS: simulated Login Items approval, external change, unregistration and rejection
+PASS: routing grid, private lock, scenes, solo, duck roles, favorites, shortcuts and sync history
+PASS: explicit unity routing, unplug/rejoin, no fallback, offline wake, app PID replacement and live switch
+PASS: simulated unplug, same-UID speaker switch, saved-only rejoin, sleep/wake, held audio and stop
+```
+
+---
+
 # HMH AudioSync 2.6 · সিস্টেম ভলিউম ও মিউট
 
 ১ জানুয়ারি ২০২৭। কোনো ড্রাইভার ইনস্টল, অডিও সার্ভিস রিস্টার্ট, পুরোনো ডিভাইস অপসারণ, সিস্টেম ভলিউম পরিবর্তন বা ডিফল্ট পরিবর্তন করা হয়নি।

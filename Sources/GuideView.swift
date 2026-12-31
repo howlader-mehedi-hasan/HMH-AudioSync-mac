@@ -8,7 +8,7 @@ private struct Lesson {
     static let steps = [
         Lesson(title:"প্রথমে আউটপুট বাছুন",icon:"hifispeaker.2",lines:[
             "Outputs → Online থেকে এক বা একাধিক স্পিকারে টিক দিন। নিচে Offline অংশে আগে দেখা ডিভাইস থাকবে। আবার সংযুক্ত হলে উপরে উঠবে।",
-            "আগের রুট থাকলে All apps বাছুন। এখন টিক দেওয়া সব ডিভাইসে একই অডিও চলবে। আলাদা রুট ফিরিয়ে আনতে App routes চাপুন।",
+            "আগের রুট থাকলে All apps বাছুন। Private লক ছাড়া অন্য অ্যাপগুলো টিক দেওয়া গ্রুপে বাজবে। আলাদা রুট ফিরিয়ে আনতে App routes চাপুন।",
             "Master volume কমিয়ে Start Sync চাপুন। Test দিয়ে একটি ডিভাইস চেনা যায়। HMH AudioSync নিজে মিক্সারের ইনপুট, স্পিকার নয়।"
         ],tab:"Outputs"),
         Lesson(title:"Start Sync ও অনুমতি",icon:"play.circle",lines:[
@@ -46,8 +46,29 @@ private struct Lesson {
             "Input আছে কিন্তু Mix নীরব হলে Apps-এর মিউট ও Output দেখুন। আলাদা রুট থাকলে অচেনা অডিও বাদ যায়। Mix আছে কিন্তু Output নীরব হলে Master volume ও ডিভাইসের মিউট দেখুন।",
             "Output আছে অথচ শুনছেন না? ডিভাইসের ভলিউম ও সংযোগ দেখুন। ভুল স্পিকারে বাজলে Apps → Output পরীক্ষা করে Re-Sync চাপুন।"
         ],tab:"Live"),
+        Lesson(title:"অ্যাপ থেকে স্পিকার বাছুন",icon:"square.grid.3x3",lines:[
+            "বড় উইন্ডোতে Apps → Routing Matrix খুলুন। প্রয়োজনে Enable App routes to edit চাপুন। অ্যাপের সারিতে প্রতিটি স্পিকারের টিক আলাদাভাবে বদলান।",
+            "প্রথম সম্পাদনায় টিক দেওয়া গ্রুপ থেকে শুরু হবে। সব টিক তুললে অ্যাপটি নীরব থাকবে। Use default দিলে গ্রুপ অনুসরণ করবে। Undo দিয়ে সর্বশেষ টিক বদল ফেরান।",
+            "সবুজ বিন্দু মিক্সে আসা সিগন্যাল দেখায়। শব্দ না পেলে Live → Why silent? অথবা Outputs-এ স্পিকারের স্লাইডার আইকন → Why silent? খুলুন।"
+        ],tab:"Apps"),
+        Lesson(title:"সেটআপ ও শর্টকাট",icon:"square.stack.3d.up",lines:[
+            "স্পিকার, অ্যাপ রুট আর EQ সাজিয়ে Scenes → Save & manage scenes… খুলুন। নাম লিখে Save চাপুন। পরে Scenes থেকে নাম বাছুন। Undo scene change আগের সেটআপ ফেরাবে।",
+            "Scenes বদলালেও Master, Master mute, বর্তমান ক্যালিব্রেশন ও Private লক বজায় থাকে। স্পিকার বা অ্যাপের নিজস্ব ভলিউম ও মিউট বদলাতে পারে।",
+            "Apps-এ তারকা দিয়ে পছন্দের অ্যাপ ওপরে রাখুন। Scenes-এ সেটআপ অথবা পছন্দের অ্যাপ মিউটের জন্য Shortcut বাছুন। Control + Option + Command ও ১–৯ থেকে বাছা নম্বর চাপুন।"
+        ],tab:"Scenes"),
+        Lesson(title:"Solo, Private ও Auto Duck",icon:"headphones",lines:[
+            "একটি অ্যাপ বা স্পিকার শুনতে Solo চাপুন। End solo আগের রুট ফেরায়। আগে মিউট করা শব্দ মিউটই থাকবে।",
+            "Apps → Private থেকে নিজের হেডসেটটি বাছুন। Bluetooth বা USB স্পিকারও তালিকায় থাকতে পারে। লক করা অ্যাপটি Sync চলাকালে ওই ডিভাইস ছাড়া নীরব থাকবে। Sync বন্ধের আগে কল থামান।",
+            "Zoom-এ Auto Duck → Priority, Spotify-তে Lower music বাছুন। Zoom-এর যেকোনো জোরালো অডিওতে শুধু একই আউটপুটের গান কমবে। Off দিলে বন্ধ হবে।"
+        ],tab:"Apps"),
+        Lesson(title:"সিঙ্কের মাপ ও লগইন",icon:"clock",lines:[
+            "Live → Sync check খুলে আগের ও সর্বশেষ মাপ দেখুন। স্পিকার বদলালে একই মাইক ও একই অবস্থান ব্যবহার করে আবার Auto Calibrate করুন।",
+            "Mac → Open at Login-এ টিক দিন। অনুমোদন বাকি থাকলে Open Login Items… থেকে HMH AudioSync অনুমোদন করুন। মেনুবার আইকনে রাইট-ক্লিক করেও টিক দিতে বা তুলতে পারবেন।",
+            "লগইনে অ্যাপ খুলবে। অডিও নিজে থেকে শুরু হবে না। স্পিকার দেখে Start Sync চালান।"
+        ],tab:"Mac"),
         Lesson(title:"বন্ধ করুন ও ফিরে আসুন",icon:"stop.circle",lines:[
-            "মেনু বারের তরঙ্গ চিহ্নে ক্লিক করলে সব কন্ট্রোলসহ ড্রপডাউন খুলবে। বাইরে ক্লিক করলে সিঙ্ক চলবে। আলাদা উইন্ডোতে ফিরতে … → Open Mixer Window চাপুন।",
+            "মেনু বারের তরঙ্গ চিহ্নে ক্লিক করলে ছোট মিক্সার খুলবে। কোণার দুই তীর চাপলে একই ট্যাব ফুলস্ক্রিনে খুলবে। বাইরে ক্লিক করে ছোট মিক্সার বন্ধ করলেও সিঙ্ক চলবে।",
+            "তরঙ্গ চিহ্নে রাইট-ক্লিক বা Control-ক্লিক করলে তিন ডটের মেনু পাবেন। সাধারণ উইন্ডো খুলতে Open Mixer Window চাপুন।",
             "গান থামিয়ে Mac-এর আগের আউটপুটে ফিরুন। Stop Sync চাপুন। পুরো অ্যাপ বন্ধ করতে … → Quit HMH AudioSync চাপুন।",
             "আবার চালু করলে গ্রুপ, অ্যাপের রুট, EQ ও সময় সেভ থাকবে। নতুন সেশনে Start Sync চাপুন। বাংলা গাইড বোতামে আবার এই ধাপগুলো পাবেন।"
         ],tab:"Outputs")
@@ -55,6 +76,7 @@ private struct Lesson {
 }
 
 struct GuideView: View {
+    @Environment(\.controlSize) private var size
     @ObservedObject var app: Controller
     var body: some View {
         let step=Lesson.steps[app.guideStep]
@@ -89,7 +111,7 @@ struct GuideView: View {
                     if app.guideStep==Lesson.steps.count-1 { app.guideStep=0; app.tab="Outputs" }
                     else { app.guideStep+=1 }
                 }.buttonStyle(.borderedProminent)
-            }.controlSize(.large)
+            }.controlSize(size == .small ? .small:.large)
         }
     }
 }
@@ -97,26 +119,33 @@ struct GuideView: View {
 struct SignalMeter: View {
     let name: String
     let peak: Float
+    var barOnly = false
     var body: some View {
         let db=20*log10(max(0.000001,Double(peak)))
         VStack(spacing:3) {
-            HStack {
-                Text(name).lineLimit(2)
-                Spacer()
-                Text(db < -100 ? "Silent" : String(format:"%.1f dBFS",db)).monospacedDigit()
-            }.font(.callout)
+            if !barOnly {
+                HStack {
+                    Text(name).lineLimit(2)
+                    Spacer()
+                    Text(db < -100 ? "Silent" : String(format:"%.1f dBFS",db)).monospacedDigit()
+                }.font(.callout)
+            }
             ProgressView(value:min(1,max(0,(db+72)/72)))
+                .accessibilityLabel(name).help(name)
         }
     }
 }
 
 struct LiveView: View {
+    @Environment(\.controlSize) private var size
     @ObservedObject var app: Controller
     var body: some View {
         let v=app.signals
+        let compact = size == .small
         ScrollView {
-            VStack(alignment:.leading,spacing:12) {
-                Text("Live signal path").font(.headline)
+            VStack(alignment:.leading,spacing:compact ? 6:12) {
+                DisclosureGroup("Sync check · timing history") { SyncCheck(app:app).padding(.vertical,6) }
+                if !compact { Text("Live signal path").font(.headline) }
                 Text(app.advice).fixedSize(horizontal:false,vertical:true)
                 if let e=app.engine {
                     Text(String(format:"%.1f kHz  ·  %d stereo taps  ·  %llu frames",e.rate/1000,v.raw.count,v.captured))
@@ -135,7 +164,16 @@ struct LiveView: View {
                     ForEach(e.speakers) { d in
                         let effect=v.effects.contains(d.uid) ? "FX on" : "FX off"
                         SignalMeter(name:"Output · "+app.title(d.uid)+" · "+effect,peak:v.rendered[d.uid] ?? 0)
-                        let routed=app.apps.filter { (app.mix.inputMix.levels[$0.id]?.outputs ?? app.mix.defaultIDs).contains(d.uid) }
+                        if app.signals.ducking.contains(d.uid) {
+                            Label("Auto Duck · music reduced",systemImage:"speaker.wave.1").foregroundStyle(Color.accentColor)
+                        }
+                        let routed=app.apps.filter { (app.monitored.levels[$0.id]?.outputs ?? app.monitored.defaults).contains(d.uid) }
+                        if let room=app.mix.rooms.first(where:{ $0.matches(d) }) {
+                            DisclosureGroup("Why silent?") {
+                                Text(app.whySilent(room))
+                                Button("Edit route") { app.tab="Apps" }.buttonStyle(.link)
+                            }
+                        }
                         Text(routed.isEmpty ? "No identified app assigned" : "Assigned · "+routed.map(\.name).joined(separator:", "))
                             .foregroundStyle(.secondary)
                     }
@@ -146,7 +184,7 @@ struct LiveView: View {
                 else { Button("Outputs খুলুন →") { app.tab="Outputs" }.buttonStyle(.link) }
                 Text("মিটার অডিও বাফারের লেভেল দেখায়। স্পিকারে শব্দ শোনা বা অনুমতির স্থায়ী অবস্থা নিশ্চিত করে না।").foregroundStyle(.secondary)
                 Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
-            }.font(.callout).padding(12).frame(maxWidth:.infinity,alignment:.leading)
+            }.font(.callout).padding(compact ? 6:12).frame(maxWidth:.infinity,alignment:.leading)
                 .background(.background.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
         }
     }

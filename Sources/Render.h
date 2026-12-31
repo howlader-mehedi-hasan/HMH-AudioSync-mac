@@ -25,6 +25,9 @@ uint64_t ASCaptured(ASBus *);
 ASRoute *ASInput(ASBus *);
 void ASPrepareInput(ASRoute *, uint32_t count, bool waiting);
 void ASAppGain(ASRoute *, uint32_t index, float gain);
+// 0 blocked, 1 normal, 2 priority trigger, 3 duckable music.
+float ASContribution(ASRoute *, uint32_t room, uint32_t stem);
+bool ASDucking(ASBus *, uint32_t room);
 void ASRouting(ASRoute *, uint32_t rooms, const uint8_t *matrix);
 void ASHold(ASBus *);
 void ASActivateInput(ASRoute *);

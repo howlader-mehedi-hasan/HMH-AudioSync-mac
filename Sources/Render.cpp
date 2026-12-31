@@ -39,7 +39,10 @@ struct Room {
     atomic<U64> floor{0};
     U64 observedFloor=0;
     atomic<float> level{0}, rendered{0};
-    atomic<bool> processing{false};
+    atomic<bool> processing{false}, ducking{false};
+    // Only the active input writes the envelope, once per destination frame.
+    float musicGain=1;
+    unsigned holdFrames=0;
     atomic<double> delay{0};
     atomic<double> lastSignal{0};
     float gain=0;
@@ -171,6 +174,9 @@ struct ASRoute: Stream {
     atomic<float> residual{0};
     atomic<unsigned> badFormat{0};
     vector<uint8_t> matrix;
+    bool hasDucking=false;
+    struct Meter { float block=0; atomic<float> peak{0}; };
+    vector<Meter> contributions;
     atomic<bool> waiting{false};
     ASBus &bus;
     double rate, cursor=0;
@@ -200,6 +206,8 @@ struct ASRoute: Stream {
         const unsigned stride=unsigned(stems.size())+1;
         const bool routed=matrix.size()==stride*bus.rooms.size();
         const float slew=1.f/float(rate*.008);
+        const float attack=.75f/float(rate*.018), release=.75f/float(rate*.42);
+        for (auto &meter:contributions) meter.block=0;
         U64 end=bus.written.load(memory_order_relaxed);
         float peak=0, raw=0;
         for (unsigned i=0;i<l.frames;++i) {
@@ -218,9 +226,29 @@ struct ASRoute: Stream {
                 if (!silent && (routed || matrix.empty())) {
                     const auto *row=routed?matrix.data()+j*stride:nullptr;
                     if (!row || row[0]) mix=s;
+                    auto &room=bus.rooms[j];
+                    bool trigger=false, music=false;
+                    if (row && hasDucking) {
+                        for (unsigned k=0;k<stems.size();++k) {
+                            if (row[k+1]==3) music=true;
+                            if (row[k+1]!=2) continue;
+                            const Stereo v=stems[k].sample;
+                            if (max(abs(v.l),abs(v.r))>.012f) trigger=true;
+                        }
+                    }
+                    if (trigger && music) room.holdFrames=unsigned(rate*.25);
+                    else if (room.holdFrames) --room.holdFrames;
+                    const float target=room.holdFrames ? .25f : 1.f;
+                    room.musicGain+=clamp(target-room.musicGain,-attack,release);
                     for (unsigned k=0;k<stems.size();++k) if (!row || row[k+1]) {
-                        mix.l+=stems[k].sample.l;
-                        mix.r+=stems[k].sample.r;
+                        const float factor=row && row[k+1]==3 ? room.musicGain:1.f;
+                        auto v=stems[k].sample;
+                        mix.l+=v.l*factor;
+                        mix.r+=v.r*factor;
+                        if (row) {
+                            auto &meter=contributions[j*stems.size()+k];
+                            meter.block=max(meter.block,max(abs(v.l),abs(v.r))*factor);
+                        }
                     }
                 }
                 peak=max(peak,max(abs(mix.l),abs(mix.r)));
@@ -228,6 +256,9 @@ struct ASRoute: Stream {
             }
             ++end;
         }
+        for (auto &meter:contributions)
+            meter.peak.store(max(meter.block,meter.peak.load(memory_order_relaxed)*.9f),memory_order_relaxed);
+        for (auto &room:bus.rooms) room.ducking.store(room.musicGain<.999f,memory_order_relaxed);
         residual=max(raw,residual.load()*.90f);
         for (auto &stem:stems) stem.raw=max(stem.peak,stem.raw.load()*.90f);
         bus.seq.fetch_add(1);
@@ -348,21 +379,36 @@ void ASPrepareInput(ASRoute *r,unsigned count,bool waiting) {
 void ASAppGain(ASRoute *r,unsigned index,float gain) {
     if (index<r->stems.size()) r->stems[index].target=isfinite(gain)?clamp(gain,0.f,1.f):0;
 }
+float ASContribution(ASRoute *r,unsigned room,unsigned stem) {
+    size_t index=size_t(room)*r->stems.size()+stem;
+    return stem<r->stems.size() && index<r->contributions.size() ? r->contributions[index].peak.load():0.f;
+}
+bool ASDucking(ASBus *b,unsigned room) {
+    return room<b->rooms.size() && b->rooms[room].ducking.load();
+}
 void ASRouting(ASRoute *r,unsigned rooms,const uint8_t *matrix) {
     if (!rooms || !matrix) return;
     const size_t stride=r->stems.size()+1;
     vector<uint8_t> next(matrix,matrix+rooms*stride);
+    vector<ASRoute::Meter> meters(rooms*r->stems.size());
+    const bool hasDucking=find(next.begin(),next.end(),3)!=next.end();
     auto &b=r->bus;
     b.edit();
+    r->hasDucking=hasDucking;
     if (!r->waiting && rooms==b.rooms.size()) {
         for (unsigned i=0;i<rooms;++i) {
             if (r->matrix.size()!=next.size() ||
-                memcmp(next.data()+i*stride,r->matrix.data()+i*stride,stride)!=0)
+                memcmp(next.data()+i*stride,r->matrix.data()+i*stride,stride)!=0) {
                 b.rooms[i].floor=b.written.load();
+                b.rooms[i].holdFrames=0;
+                b.rooms[i].musicGain=1;
+                b.rooms[i].ducking=false;
+            }
         }
         b.held=false;
     }
     r->matrix.swap(next);
+    r->contributions.swap(meters);
     b.done();
 }
 void ASActivateInput(ASRoute *r) {

@@ -1,12 +1,19 @@
 import AppKit
 import CoreAudio
 
+enum DuckRole: String, Codable, CaseIterable {
+    case priority = "Priority"
+    case music = "Lower music"
+    var routeCode: UInt8 { self == .priority ? 2 : 3 }
+}
+
 struct AppLevel: Codable, Equatable {
     var volume = 1.0
     var muted = false
     // nil follows the default group. An empty explicit set deliberately sends nowhere.
     var outputs: Set<String>?
     var name: String?
+    var duck: DuckRole?
     mutating func select(_ uid: String) {
         var set=outputs ?? []
         if !set.insert(uid).inserted { set.remove(uid) }
@@ -88,7 +95,7 @@ struct AppPlan: Equatable {
             table.append(!guarded && !mix.guarded && mix.defaults.contains(d.uid) ? 1 : 0)
             for stem in stems {
                 let outputs=mix.levels[stem.id]?.outputs ?? mix.defaults
-                table.append(outputs.contains(d.uid) ? 1 : 0)
+                table.append(outputs.contains(d.uid) ? (mix.levels[stem.id]?.duck?.routeCode ?? 1) : 0)
             }
         }
         return table
@@ -113,6 +120,16 @@ final class Tap {
     var peaks: [Float] {
         guard let input else { return [] }
         return (0...plan.stems.count).map { ASRawPeak(input,UInt32($0)) }
+    }
+    func contributions(_ devices: [Endpoint]) -> [String:Set<String>] {
+        guard let input else { return [:] }
+        var result=[String:Set<String>]()
+        for (j,d) in devices.enumerated() {
+            for (k,stem) in plan.stems.enumerated() where ASContribution(input,UInt32(j),UInt32(k)) > 0.00001 {
+                result[stem.id,default:[]].insert(d.uid)
+            }
+        }
+        return result
     }
     var ready: Bool { input.map { ASFrames($0) > 0 } ?? false }
 
