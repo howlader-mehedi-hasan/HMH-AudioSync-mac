@@ -30,6 +30,13 @@ int main() {
         for (unsigned i=0;i<480*8;i++) assert(abs(rendered[i]-expected[i%8])<.00001f);
     };
     check(.16,.06,0,.06,0,.06,-.06,.03);
+    assert(ASRawPeak(&input,0)==.85f && ASRawPeak(&input,1)==.32f && ASRawPeak(&input,2)==.24f);
+    assert(ASRawPeak(&input,3)==.12f && ASRawPeak(&input,4)==0 && ASLevel(&bus)==.32f);
+    assert(abs(ASOutputPeak(&bus,0)-.16f)<.00001f && abs(ASOutputPeak(&bus,1)-.06f)<.00001f);
+    assert(!ASEffectsActive(&bus,0) && ASFormatErrors(&input)==0);
+    AudioBufferList incomplete{1,{{2,sizeof data,data}}};
+    input.capture(&incomplete,0);
+    assert(ASFormatErrors(&input)==1);
     puts("PASS: simultaneous Chrome + Spotify on HDMI, Spotify on two speakers, isolated Zoom headphones, no residual");
     // Switch Chrome to the headset at unity, leaving both Spotify outputs untouched.
     table[1]=0; table[13]=1;
@@ -39,10 +46,13 @@ int main() {
     for (unsigned j=26;j<48;j++) tick(j);
     check(0,.06,0,.06,0,.06,.1,.03);
     ASAppGain(&input,1,0);
-    for (unsigned j=48;j<70;j++) tick(j);
+    // Account for the output queue and meter release after the actual samples go silent.
+    for (unsigned j=48;j<170;j++) tick(j);
     check(0,0,0,0,0,0,.1,.03);
+    assert(ASRawPeak(&input,2)==.24f && ASOutputPeak(&bus,1)<.00001f);
+    puts("PASS: independent input, mix and rendered levels, mute response, rejected channel layout");
     ASHold(&bus);
-    tick(70);
+    tick(170);
     check(0,0,0,0,0,0,0,0);
     ASClose(out);
     ASResize(&bus,2);
@@ -50,7 +60,7 @@ int main() {
     ASSet(&bus,0,1,0); ASSet(&bus,1,1,0);
     uint8_t defaults[]={1,0,0,0, 0,1,0,0};
     ASRouting(&input,2,defaults);
-    for (unsigned j=71;j<95;j++) tick(j);
+    for (unsigned j=171;j<195;j++) tick(j);
     check(.85,.85,.32,0,0,0,0,0);
     ASClose(out);
     puts("PASS: hot routing drops stale data, unaffected outputs continue, isolated mute, hold, resize, default residual");

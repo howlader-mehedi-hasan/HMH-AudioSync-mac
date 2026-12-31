@@ -1,0 +1,148 @@
+import SwiftUI
+
+private struct Lesson {
+    let title: String
+    let icon: String
+    let lines: [String]
+    let tab: String
+    static let steps = [
+        Lesson(title:"প্রথমে আউটপুট বাছুন",icon:"hifispeaker.2",lines:[
+            "Outputs খুলে Default outputs থেকে যে স্পিকারগুলোতে শুনবেন সেগুলোতে টিক দিন। Bluetooth, HDMI, USB বা ৩.৫ মিমি একসঙ্গে বাছতে পারেন।",
+            "Master volume কম রাখুন। Test চাপলে শুধু ওই ডিভাইসে ছোট টোন বাজবে। এতে সিস্টেম অডিও চালু হয় না।",
+            "Standby থাকলে স্লাইডার শুধু সেভ হয়। শব্দ বদলাতে Start Sync চাপতে হবে।"
+        ],tab:"Outputs"),
+        Lesson(title:"Start Sync ও অনুমতি",icon:"play.circle",lines:[
+            "Start Sync চাপুন। macOS অনুমতি চাইলে Allow দিন। এরপর Sync active লেখা দেখুন।",
+            "অনুমতি না পেলে … → System Audio Permission… খুলুন। Privacy & Security → Screen & System Audio Recording অথবা System Audio Recording-এ HMH AudioSync চালু করুন।",
+            "প্রয়োজনে Quit HMH AudioSync দিয়ে বন্ধ করে আবার খুলুন এবং Start Sync চাপুন। Microphone অনুমতি শুধু Auto Calibrate-এর জন্য।"
+        ],tab:"Outputs"),
+        Lesson(title:"শব্দ বদলাচ্ছে কি না দেখুন",icon:"waveform",lines:[
+            "সাধারণ অডিও ফাইল চালান। Live খুলে Input, Mix ও Output-এর মিটার দেখুন। ফ্রেম বাড়লেও সিগন্যাল নীরব হতে পারে।",
+            "Master volume কমান। তারপর একটি ডিভাইসের স্লাইডার বা স্পিকার আইকন দিয়ে শুধু সেটির ভলিউম বা মিউট পরীক্ষা করুন।",
+            "এগুলো AudioSync-এর সফটওয়্যার কন্ট্রোল। Mac-এর Sound মেনু, ডিফল্ট আউটপুট, কিবোর্ড বা স্পিকারের নিজস্ব ভলিউম বদলাবে না।"
+        ],tab:"Live"),
+        Lesson(title:"এক অ্যাপ, আলাদা আউটপুট",icon:"square.stack.3d.up",lines:[
+            "Apps → Output → Default নিলে Outputs-এর টিক দেওয়া গ্রুপে বাজবে। আলাদা ডিভাইস বাছলে ওই অ্যাপ শুধু সেগুলোতে বাজবে।",
+            "যেমন Chrome-এ শুধু HDMI আর Spotify-তে দুই M4 বাছুন। একই ব্রাউজারের ট্যাবগুলো একসঙ্গে নিয়ন্ত্রিত হয়।",
+            "সব টিক সরালে No outputs · silent। offline ডিভাইস ফিরলে নিজে থেকে যোগ হবে। Reset করলে ভলিউম ও রুট দুটোই ডিফল্টে ফেরে।"
+        ],tab:"Apps"),
+        Lesson(title:"EQ ও হেডফোন",icon:"slider.horizontal.3",lines:[
+            "Sound → Edit sound for থেকে ঠিক যে ডিভাইসে শুনছেন সেটি বাছুন। Music, Movie, Voice বা Night চাপুন। EQ, Volume boost, Bass boost ও Balance অল্প করে বদলান।",
+            "Bypass sound on all outputs বন্ধ রাখুন। নিজের EQ থাকা ডিভাইসে সাধারণ সেটিং ফেরাতে Use default sound চাপুন।",
+            "স্টেরিও হেডফোন বেছে Virtual 3D চালু করে Intensity ঠিক করুন। Test বা ক্যালিব্রেশন টোনে EQ প্রযোজ্য নয়।"
+        ],tab:"Sound"),
+        Lesson(title:"সময় মেলান",icon:"clock",lines:[
+            "Outputs → Test together দিয়ে শুনুন। আগে শোনা স্পিকারের স্লাইডার আইকন খুলে Delay বাড়ান। Reset করলে ম্যানুয়াল পরিবর্তন সরে যাবে।",
+            "দুই বা বেশি ডিভাইস নিয়ে Auto Calibrate করতে হলে গান থামিয়ে একই মাইক প্রতিটি ঘরে নিয়ে Measure চাপুন।",
+            "Apply delays দিয়ে সেভ করুন। Verify timing-এ আবার মেপে দেখুন। নতুন করে সংযোগ খুলতে Re-Sync ব্যবহার করুন।"
+        ],tab:"Outputs"),
+        Lesson(title:"শব্দ নেই বা বদলাচ্ছে না",icon:"stethoscope",lines:[
+            "Live-এ Input নীরব হলে সাধারণ ফাইল চালিয়ে অনুমতি দেখুন। কিছু সুরক্ষিত অডিও ক্যাপচার হয় না।",
+            "Input আছে কিন্তু Mix নীরব হলে Apps-এর মিউট ও Output দেখুন। আলাদা রুট থাকলে অচেনা অডিও বাদ যায়। Mix আছে কিন্তু Output নীরব হলে Master volume ও ডিভাইসের মিউট দেখুন।",
+            "Output আছে অথচ শুনছেন না? ডিভাইসের ভলিউম ও সংযোগ দেখুন। ভুল স্পিকারে বাজলে Apps → Output পরীক্ষা করে Re-Sync চাপুন।"
+        ],tab:"Live"),
+        Lesson(title:"বন্ধ করুন ও ফিরে আসুন",icon:"stop.circle",lines:[
+            "উইন্ডো বন্ধ করলেও সিঙ্ক চলবে। মেনু বারের তরঙ্গ চিহ্নে ক্লিক করলে মিক্সার আবার খুলবে।",
+            "আগে গান থামান। Stop Sync চাপলে Mac-এর সাধারণ আউটপুটে প্লেব্যাক ফিরবে। পুরো অ্যাপ বন্ধ করতে … → Quit HMH AudioSync চাপুন।",
+            "আবার চালু করলে গ্রুপ, অ্যাপের রুট, EQ ও সময় সেভ থাকবে। নতুন সেশনে Start Sync চাপুন। বাংলা গাইড বোতামে আবার এই ধাপগুলো পাবেন।"
+        ],tab:"Outputs")
+    ]
+}
+
+struct GuideView: View {
+    @ObservedObject var app: Controller
+    var body: some View {
+        let step=Lesson.steps[app.guideStep]
+        VStack(alignment:.leading,spacing:12) {
+            HStack {
+                Text("বাংলা ব্যবহার নির্দেশিকা").font(.headline)
+                Spacer()
+                Text("ধাপ \(app.guideStep+1) / \(Lesson.steps.count)").monospacedDigit().foregroundStyle(.secondary)
+            }
+            ProgressView(value:Double(app.guideStep+1),total:Double(Lesson.steps.count))
+            ScrollView {
+                VStack(alignment:.leading,spacing:16) {
+                    Label(step.title,systemImage:step.icon).font(.title2.bold())
+                    ForEach(step.lines.indices,id:\.self) { i in
+                        HStack(alignment:.top,spacing:10) {
+                            Image(systemName:"\(i+1).circle.fill").foregroundStyle(Color.accentColor)
+                            Text(step.lines[i]).lineSpacing(4).fixedSize(horizontal:false,vertical:true)
+                        }
+                    }
+                    if app.guideStep == 1 {
+                        Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
+                    }
+                    Button("\(step.tab) খুলুন →") { app.tab=step.tab }.buttonStyle(.link)
+                }.font(.system(size:15)).padding(16).frame(maxWidth:.infinity,alignment:.leading)
+                    .background(.background.opacity(0.7),in:RoundedRectangle(cornerRadius:16))
+            }.id(app.guideStep)
+            HStack {
+                Button("আগের ধাপ") { app.guideStep-=1 }.disabled(app.guideStep==0)
+                Spacer()
+                Button("মিক্সার খুলুন") { app.tab="Outputs" }
+                Button(app.guideStep==Lesson.steps.count-1 ? "শেষ" : "পরের ধাপ") {
+                    if app.guideStep==Lesson.steps.count-1 { app.guideStep=0; app.tab="Outputs" }
+                    else { app.guideStep+=1 }
+                }.buttonStyle(.borderedProminent)
+            }.controlSize(.large)
+        }
+    }
+}
+
+struct SignalMeter: View {
+    let name: String
+    let peak: Float
+    var body: some View {
+        let db=20*log10(max(0.000001,Double(peak)))
+        VStack(spacing:3) {
+            HStack {
+                Text(name).lineLimit(2)
+                Spacer()
+                Text(db < -100 ? "Silent" : String(format:"%.1f dBFS",db)).monospacedDigit()
+            }.font(.callout)
+            ProgressView(value:min(1,max(0,(db+72)/72)))
+        }
+    }
+}
+
+struct LiveView: View {
+    @ObservedObject var app: Controller
+    var body: some View {
+        let v=app.signals
+        ScrollView {
+            VStack(alignment:.leading,spacing:12) {
+                Text("Live signal path").font(.headline)
+                Text(app.advice).fixedSize(horizontal:false,vertical:true)
+                if let e=app.engine {
+                    Text(String(format:"%.1f kHz  ·  %d stereo taps  ·  %llu frames",e.rate/1000,v.raw.count,v.captured))
+                    SignalMeter(name:"Input · before mute",peak:v.strongest)
+                    if v.raw.count > 1 {
+                        ForEach(v.sources.indices,id:\.self) { i in
+                            let name=app.apps.first { $0.id==v.sources[i] }?.name ?? "App \(i+1)"
+                            SignalMeter(name:name,peak:v.raw[i+1])
+                        }
+                    }
+                    if app.mix.hasRoutes {
+                        SignalMeter(name:"Unassigned · blocked",peak:v.raw.first ?? 0)
+                    }
+                    SignalMeter(name:"Mix · after app levels",peak:v.mix)
+                    Divider()
+                    ForEach(e.speakers) { d in
+                        let effect=v.effects.contains(d.uid) ? "FX on" : "FX off"
+                        SignalMeter(name:"Output · "+app.title(d.uid)+" · "+effect,peak:v.rendered[d.uid] ?? 0)
+                        let routed=app.apps.filter { (app.mix.levels[$0.id]?.outputs ?? app.mix.defaultIDs).contains(d.uid) }
+                        Text(routed.isEmpty ? "No identified app assigned" : "Assigned · "+routed.map(\.name).joined(separator:", "))
+                            .foregroundStyle(.secondary)
+                    }
+                    Text("Output frames · "+v.frames.map(String.init).joined(separator:" / "))
+                    Text("Format errors \(v.errors)  ·  Clock resets \(v.resets)")
+                }
+                if app.requested { Button("Re-Sync") { app.rebuild(forceCapture:true) }.disabled(app.busy) }
+                else { Button("Outputs খুলুন →") { app.tab="Outputs" }.buttonStyle(.link) }
+                Text("মিটার অডিও বাফারের লেভেল দেখায়। স্পিকারে শব্দ শোনা বা অনুমতির স্থায়ী অবস্থা নিশ্চিত করে না।").foregroundStyle(.secondary)
+                Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
+            }.font(.callout).padding(12).frame(maxWidth:.infinity,alignment:.leading)
+                .background(.background.opacity(0.6),in:RoundedRectangle(cornerRadius:12))
+        }
+    }
+}

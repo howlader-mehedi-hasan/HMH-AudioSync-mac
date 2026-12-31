@@ -105,6 +105,11 @@ final class Tap {
     func invalidateLayout() { installed=nil }
     let plan: AppPlan
     private(set) var rate = 0.0
+    var formatErrors: UInt32 { input.map { ASFormatErrors($0) } ?? 0 }
+    var peaks: [Float] {
+        guard let input else { return [] }
+        return (0...plan.stems.count).map { ASRawPeak(input,UInt32($0)) }
+    }
     var ready: Bool { input.map { ASFrames($0) > 0 } ?? false }
 
     init(_ plan: AppPlan = AppPlan()) throws {
@@ -128,19 +133,22 @@ final class Tap {
         let subs: [[String:Any]] = uids.map { [kAudioSubTapUIDKey:$0,kAudioSubTapDriftCompensationKey:true] }
         let agg = try PrivateDevice([kAudioAggregateDeviceTapListKey:subs,kAudioAggregateDeviceTapAutoStartKey:false])
         source = agg
+        var ordered = uids.count == 1
         for _ in 0..<40 {
             rate = HAL.value(agg.id,kAudioDevicePropertyNominalSampleRate,0.0)
-            if rate > 0 && HAL.channels(agg.id,HAL.input) == 2*uids.count { break }
+            if rate > 0 && HAL.channels(agg.id,HAL.input) == 2*uids.count {
+                if uids.count > 1 {
+                    let order: Unmanaged<CFArray>? = HAL.value(agg.id,kAudioAggregateDevicePropertyTapList,Optional<Unmanaged<CFArray>>.none)
+                    let keys=order?.takeRetainedValue() as? [String] ?? []
+                    ordered=keys.map({ $0.lowercased() }) == uids.map({ $0.lowercased() })
+                        && HAL.ids(agg.id,kAudioAggregateDevicePropertySubTapList).count == uids.count
+                }
+                if ordered { break }
+            }
             Thread.sleep(forTimeInterval:0.02)
         }
         try HAL.checkPCM(agg.id,HAL.input,rate:rate,channels:2*uids.count)
-        if uids.count > 1 {
-            let order: Unmanaged<CFArray>? = HAL.value(agg.id,kAudioAggregateDevicePropertyTapList,Optional<Unmanaged<CFArray>>.none)
-            guard let keys = order?.takeRetainedValue() as? [String],
-                  keys.map({ $0.lowercased() }) == uids.map({ $0.lowercased() }) else {
-                throw AudioFailure("Unconfirmed app channel order.")
-            }
-        }
+        guard ordered else { throw AudioFailure("App channel order could not be verified. Retry Re-Sync.") }
     }
     func start(_ bus: OpaquePointer, mix: InputMix, devices: [Endpoint], waiting: Bool) throws {
         guard let source, let route = ASInput(bus) else { throw AudioFailure("Cannot open capture.") }

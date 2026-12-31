@@ -1,8 +1,14 @@
-# HMH AudioSync 2.1
+# HMH AudioSync 2.2
 
 A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. No package downloads, virtual audio drivers or cloud services are needed.
 
 [বাংলা ব্যবহার নির্দেশিকা](Resources/Guide-BN.html) · [Test report](TEST-REPORT.md)
+
+## Start and check playback
+
+Each launch opens an eight-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.2.
+
+Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
 
 ## Select outputs
 
@@ -34,6 +40,8 @@ open "dist/HMH AudioSync.app"
 This signs a local build ad hoc. Rebuilding or moving the bundle may require granting the macOS audio permissions again. There is no Developer ID or notarization for distribution. Reopen the mixer by clicking the waveform in the menu bar. Use the ellipsis menu to quit. The app launches in standby, preserving the previous speaker selection.
 
 ## Diagnostics
+
+For an optional live test, run `make .build/tapcheck` then `.build/tapcheck` with an existing idle, non-default BlackHole 2ch test sink. The diagnostic taps only its own two generated child streams and renders into memory. It never selects an output in macOS or installs a driver. It exercises Core Audio and the production renderer independently of the GUI's permission and hardware playback. The normal test suite does not run this probe.
 
 ```sh
 make check

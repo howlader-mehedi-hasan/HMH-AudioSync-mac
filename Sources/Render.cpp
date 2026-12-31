@@ -38,7 +38,8 @@ struct Room {
     ToneDSP tone;
     atomic<U64> floor{0};
     U64 observedFloor=0;
-    atomic<float> level{0};
+    atomic<float> level{0}, rendered{0};
+    atomic<bool> processing{false};
     atomic<double> delay{0};
     atomic<double> lastSignal{0};
     float gain=0;
@@ -159,13 +160,16 @@ struct Stream {
     }
 };
 struct Stem {
-    atomic<float> target{1};
+    atomic<float> target{1}, raw{0};
+    float peak=0;
     float gain=1, goal=1;
     Stereo sample{};
     Lane l,r;
 };
 struct ASRoute: Stream {
     vector<Stem> stems;
+    atomic<float> residual{0};
+    atomic<unsigned> badFormat{0};
     vector<uint8_t> matrix;
     atomic<bool> waiting{false};
     ASBus &bus;
@@ -180,13 +184,13 @@ struct ASRoute: Stream {
     ASRoute(ASBus &b,double sr,unsigned begin):bus(b),rate(sr),first(begin) {}
     void capture(const AudioBufferList *in, U64 host) {
         Lane l=lane(in,0),r=lane(in,1);
-        if (!l.frames) return;
-        if (!r.frames) r=l;
+        if (!l.frames || l.frames!=r.frames) { ++badFormat; return; }
         unsigned channel=2;
         for (auto &stem:stems) {
             stem.l=lane(in,channel++);
             stem.r=lane(in,channel++);
-            if (stem.l.frames!=l.frames || stem.r.frames!=l.frames) return;
+            if (stem.l.frames!=l.frames || stem.r.frames!=l.frames) { ++badFormat; return; }
+            stem.peak=0;
             stem.goal=stem.target.load(memory_order_relaxed);
             if (!frames.load(memory_order_relaxed)) stem.gain=stem.goal;
         }
@@ -197,14 +201,17 @@ struct ASRoute: Stream {
         const bool routed=matrix.size()==stride*bus.rooms.size();
         const float slew=1.f/float(rate*.008);
         U64 end=bus.written.load(memory_order_relaxed);
-        float peak=0;
+        float peak=0, raw=0;
         for (unsigned i=0;i<l.frames;++i) {
             Stereo s{l.get(i),r.get(i)};
             if (!isfinite(s.l) || !isfinite(s.r)) s={};
+            raw=max(raw,max(abs(s.l),abs(s.r)));
             for (auto &stem:stems) {
                 stem.gain+=clamp(stem.goal-stem.gain,-slew,slew);
                 float left=stem.l.get(i), right=stem.r.get(i);
-                stem.sample=isfinite(left) && isfinite(right)?Stereo{left*stem.gain,right*stem.gain}:Stereo{};
+                if (!isfinite(left) || !isfinite(right)) left=right=0;
+                stem.peak=max(stem.peak,max(abs(left),abs(right)));
+                stem.sample={left*stem.gain,right*stem.gain};
             }
             for (unsigned j=0;j<bus.rooms.size();++j) {
                 Stereo mix{};
@@ -221,6 +228,8 @@ struct ASRoute: Stream {
             }
             ++end;
         }
+        residual=max(raw,residual.load()*.90f);
+        for (auto &stem:stems) stem.raw=max(stem.peak,stem.raw.load()*.90f);
         bus.seq.fetch_add(1);
         bus.stamp=host;
         bus.written=end;
@@ -273,6 +282,7 @@ struct ASRoute: Stream {
                 room.tone.flush();
                 room.observedFloor=floor;
                 room.lastSignal=0;
+                room.rendered=0;
             }
             const float gain=room.level.load();
             bool effects=!measuring && room.tone.begin(rate);
@@ -309,6 +319,8 @@ struct ASRoute: Stream {
                     peak=max(peak,max(abs(left),abs(right)));
                 }
             }
+            room.processing=effects;
+            room.rendered=max(peak,room.rendered.load()*.90f);
             if (peak>.00001f) room.lastSignal.store(now,memory_order_relaxed);
         }
         cursor+=n*step;
@@ -322,6 +334,12 @@ static OSStatus routeIO(AudioDeviceID,const AudioTimeStamp *now,const AudioBuffe
     else route.output(out,now->mHostTime*secondsPerTick);
     return noErr;
 }
+float ASRawPeak(ASRoute *r,unsigned pair) {
+    return !pair?r->residual.load():pair<=r->stems.size()?r->stems[pair-1].raw.load():0.f;
+}
+unsigned ASFormatErrors(ASRoute *r) { return r->badFormat.load(); }
+float ASOutputPeak(ASBus *b,unsigned i) { return i<b->rooms.size()?b->rooms[i].rendered.load():0.f; }
+bool ASEffectsActive(ASBus *b,unsigned i) { return i<b->rooms.size() && b->rooms[i].processing.load(); }
 ASRoute *ASInput(ASBus *b) { return new ASRoute(*b,b->rate,0); }
 void ASPrepareInput(ASRoute *r,unsigned count,bool waiting) {
     vector<Stem>(count).swap(r->stems);

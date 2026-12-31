@@ -3,6 +3,7 @@ import AVFoundation
 import SwiftUI
 
 protocol Playback: AnyObject {
+    var snapshot: SignalSnapshot { get }
     var speakers: [Endpoint] { get }
     var rate: Double { get }
     var level: Float { get }
@@ -67,13 +68,13 @@ extension Engine: Playback {
     func setApps(_ live: [AudioApp]) {
         if live != apps { apps=live; syncApps() }
     }
-    private func syncApps() {
+    private func syncApps(force: Bool = false) {
         guard let e=engine as? Engine else { return }
         e.updateApps(mix.inputMix)
         let plan = AppPlan(apps,levels:mix.levels)
         guard plan != preparing else { return }
         cancelApps()
-        guard e.appPlan != plan else { return }
+        guard force || e.appPlan != plan else { return }
         preparing=plan
         appMessage="Connecting app audio…"
         appTask = Task {
@@ -100,7 +101,32 @@ extension Engine: Playback {
     @Published private(set) var testing: String?
     @Published var error: String?
     @Published var notice: String?
-    @Published var tab = "Outputs"
+    @Published var tab = "Guide"
+    @Published var guideStep = 0
+    @Published private(set) var signals=SignalSnapshot()
+    @Published private(set) var stalled=false
+    func readMeters() {
+        guard let e=engine else { return }
+        let latest=e.snapshot
+        stalled=signals.captured>0 && (signals.captured == latest.captured ||
+            zip(signals.frames,latest.frames).contains { $0==$1 })
+        signals=latest
+    }
+    var advice: String {
+        if let error { return error }
+        if let appMessage { return appMessage }
+        if busy { return "Connecting… অপেক্ষা করুন।" }
+        if !requested { return active.isEmpty ? "Outputs থেকে ডিভাইস বেছে Start Sync চাপুন।" : "Standby · শুধু সেটিংস সেভ হচ্ছে। শব্দ বদলাতে Start Sync চাপুন।" }
+        if engine == nil { return "আউটপুট সংযুক্ত করুন অথবা Apps → Output দেখুন।" }
+        if signals.errors>0 && (stalled || signals.captured==0) { return "অডিও চ্যানেলের ফরম্যাট মেলেনি। Re-Sync চাপুন।" }
+        if stalled { return "অডিও ফ্রেম থেমেছে। Outputs → Re-Sync চাপুন।" }
+        if signals.captured==0 { return "ক্যাপচারের প্রথম ফ্রেমের অপেক্ষা চলছে।" }
+        if mix.muted || mix.master==0 { return "Master volume মিউট অথবা শূন্য।" }
+        if signals.strongest < 0.00001 { return "ইনপুট নীরব। প্লেয়ার ও System Audio Permission দেখুন।" }
+        if signals.mix < 0.00001 { return "ইনপুট আছে। Apps → Output, অ্যাপের মিউট ও Default outputs দেখুন।" }
+        if signals.output < 0.00001 { return "মিক্স আছে। আউটপুটের ভলিউম, মিউট ও সংযোগ দেখুন।" }
+        return "আউটপুট বাফারে সিগন্যাল আছে। স্পিকারের নিজস্ব ভলিউমও দেখুন।"
+    }
     @Published var soundID = ""
     @Published var wizard = false
     @Published var expandedRoom: String?
@@ -163,6 +189,7 @@ extension Engine: Playback {
                 tick = (tick+1)%5
                 if !self.sleeping && (tick == 0 || (tick == 2 && !self.mix.levels.isEmpty)) { self.refreshApps() }
                 if tick == 0 || self.engine?.routeChanged == true { self.refresh() }
+                self.readMeters()
                 let signal = self.engine?.sending ?? []
                 if signal != self.sending { self.sending = signal }
             }
@@ -210,7 +237,11 @@ extension Engine: Playback {
             if retries < 1 {
                 retries += 1
                 notice = "Audio interrupted. Retrying with independent outputs."
-                rebuild(separate:true,replaceTap:inputStopped && !holdOnLoss)
+                if inputStopped && holdOnLoss {
+                    syncApps(force:true)
+                } else {
+                    rebuild(separate:true,replaceTap:inputStopped)
+                }
             } else {
                 if holdOnLoss {
                     cancelApps()
@@ -249,7 +280,7 @@ extension Engine: Playback {
         notice=nil
         rebuild()
     }
-    func rebuild(separate: Bool = false, replaceTap: Bool = false) {
+    func rebuild(separate: Bool = false, replaceTap: Bool = false, forceCapture: Bool = false) {
         cancelApps()
         endWizard()
         pending?.cancel()
@@ -258,6 +289,8 @@ extension Engine: Playback {
         quiet=false
         busy=false
         previous=[]
+        signals=SignalSnapshot()
+        stalled=false
         idle=0
         stableTicks=0
         lastCapture=0
@@ -305,7 +338,7 @@ extension Engine: Playback {
                 baselineOutput=outputID
                 engine=newEngine
                 updateLevels()
-                syncApps()
+                syncApps(force:forceCapture)
                 busy=false
                 if list.count>1 && newEngine.independent { notice = "Independent outputs · clock correction on" }
             } catch {

@@ -43,6 +43,12 @@ struct Tone: Codable, Equatable {
         bass=preset.bass
         boost=0
     }
+    func edited(from previous: Tone) -> Tone {
+        var result=self
+        if !enabled && (boost != previous.boost || bass != previous.bass || bands != previous.bands ||
+                        balance != previous.balance) { result.enabled=true }
+        return result
+    }
     var enabled = false
     var boost = 0.0
     var bass = 0.0

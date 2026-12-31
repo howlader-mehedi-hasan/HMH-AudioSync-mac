@@ -16,6 +16,7 @@ private struct Decibels: View {
 struct ToneView: View {
     @Binding var tone: Tone
     let headphones: Bool
+    let reset: () -> Void
     private let labels = ["31 Hz","63 Hz","125 Hz","250 Hz","500 Hz","1 kHz","2 kHz","4 kHz","8 kHz","16 kHz"]
     var body: some View {
         VStack(alignment:.leading,spacing:10) {
@@ -31,7 +32,7 @@ struct ToneView: View {
                         .buttonStyle(.bordered).tint(tone.profile == item ? Color.accentColor : Color.secondary)
                 }
             }
-            Text(tone.enabled ? (tone.profile == .night ? "Night · reduced peaks at −9.9 dBFS" : "Peak limiter active · −0.18 dBFS ceiling") : "Bypassed · turn off Bypass to hear changes.")
+            Text(tone.enabled ? (tone.profile == .night ? "Night · reduced peaks at −9.9 dBFS" : "Peak limiter active · −0.18 dBFS ceiling") : "Bypassed · moving an EQ, boost or balance slider enables effects.")
                 .foregroundStyle(.secondary).font(.caption)
             Decibels(title:"Volume boost",value:$tone.boost,range:0...12)
             Decibels(title:"Bass boost",value:$tone.bass,range:0...12)
@@ -63,7 +64,7 @@ struct ToneView: View {
             HStack {
                 Text("10-band EQ").font(.headline)
                 Spacer()
-                Button("Reset sound") { tone=Tone() }.buttonStyle(.link)
+                Button("Reset sound",action:reset).buttonStyle(.link)
             }
             ForEach(labels.indices,id:\.self) { i in
                 Decibels(title:labels[i],value:$tone.bands[i],range:-12...12)
@@ -75,13 +76,17 @@ struct ToneView: View {
 struct SoundView: View {
     @ObservedObject var app: Controller
     private var selected: Int? { app.mix.rooms.firstIndex { $0.id == app.soundID } }
+    private func save(_ value: Tone) {
+        if let i=selected { app.mix.rooms[i].tone=value }
+        else { app.mix.tone=value }
+    }
     private var tone: Binding<Tone> {
         Binding(get: {
             if let i=selected, let saved=app.mix.rooms[i].tone { return saved }
             return app.mix.tone ?? Tone()
         },set:{ value in
-            if let i=selected { app.mix.rooms[i].tone=value }
-            else { app.mix.tone=value }
+            let existing=selected.flatMap { app.mix.rooms[$0].tone } ?? app.mix.tone ?? Tone()
+            save(value.edited(from:existing))
         })
     }
     var body: some View {
@@ -101,9 +106,13 @@ struct SoundView: View {
                         Button("Use default sound") { app.mix.rooms[i].tone=nil }.buttonStyle(.link)
                     }
                 }
+                if selected == nil && app.mix.rooms.contains(where:{ $0.tone != nil }) {
+                    Text("Device overrides keep their own EQ. Choose a device to edit it or use its default.")
+                        .font(.caption).foregroundStyle(.secondary)
+                }
                 Toggle("Bypass sound on all outputs",isOn:Binding(get:{ app.mix.bypassAll ?? false },set:{ app.mix.bypassAll=$0 }))
                 let headphones=app.connected.contains { $0.uid == app.soundID && $0.supportsHeadphones }
-                ToneView(tone:tone,headphones:headphones).disabled(app.mix.bypassAll == true)
+                ToneView(tone:tone,headphones:headphones,reset:{ save(Tone()) }).disabled(app.mix.bypassAll == true)
                 if !headphones {
                     Text("For Virtual 3D, choose a connected stereo headphone output (3.5 mm, Bluetooth or USB).")
                         .font(.caption).foregroundStyle(.secondary)

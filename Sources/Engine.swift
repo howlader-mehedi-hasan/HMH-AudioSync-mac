@@ -42,7 +42,32 @@ private final class JackWatch {
     deinit { if !watched.isEmpty { stop() } }
 }
 
+struct SignalSnapshot: Equatable {
+    var captured: UInt64=0
+    var frames: [UInt64]=[]
+    var raw: [Float]=[]
+    var sources: [String]=[]
+    var mix: Float=0
+    var rendered: [String:Float]=[:]
+    var effects: Set<String>=[]
+    var errors: UInt32=0
+    var resets: UInt32=0
+    var strongest: Float { raw.max() ?? 0 }
+    var output: Float { rendered.values.max() ?? 0 }
+}
+
 final class Engine {
+    var snapshot: SignalSnapshot {
+        var v=SignalSnapshot(captured:captured,frames:frames,raw:tap?.peaks ?? [],
+                             sources:appPlan.stems.map(\.id),mix:level,errors:tap?.formatErrors ?? 0,resets:resets)
+        if let bus {
+            for (i,d) in speakers.enumerated() {
+                v.rendered[d.uid]=ASOutputPeak(bus,UInt32(i))
+                if ASEffectsActive(bus,UInt32(i)) { v.effects.insert(d.uid) }
+            }
+        }
+        return v
+    }
     private(set) var speakers: [Endpoint]
     private var tap: Tap?
     private var group: PrivateDevice?

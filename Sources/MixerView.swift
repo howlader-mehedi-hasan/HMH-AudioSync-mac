@@ -186,7 +186,9 @@ struct MixerView: View {
     private var applications: some View {
         ScrollView {
             VStack(alignment:.leading,spacing:14) {
-                if let text=app.appMessage { Text(text).foregroundStyle(.orange) }
+                if app.mix.hasRoutes {
+                    Text("App routes override Default outputs. Unidentified audio stays silent.").font(.caption).foregroundStyle(.secondary)
+                }
                 Text(app.apps.isEmpty && app.mix.levels.isEmpty ? "Play audio in an app to see it here." : "Default follows Outputs. Choose individual destinations to override it.")
                     .font(.callout).foregroundStyle(.secondary)
                 ForEach(app.mix.appRows(app.apps)) { client in
@@ -231,7 +233,8 @@ struct MixerView: View {
             Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
             Button("Microphone Permission…") { openSettings("com.apple.preference.security?Privacy_Microphone") }
             Divider()
-            Button("বাংলা ব্যবহার নির্দেশিকা",action:help)
+            Button("বাংলা ব্যবহার নির্দেশিকা") { app.tab="Guide"; app.guideStep=0 }
+            Button("Open printable guide",action:help)
             Button("Quit HMH AudioSync") { NSApp.terminate(nil) }.keyboardShortcut("q")
         } label: { Image(systemName:"ellipsis.circle").font(.title2) }
             .menuStyle(.borderlessButton).menuIndicator(.hidden).fixedSize()
@@ -241,14 +244,19 @@ struct MixerView: View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync").font(.system(size:20,weight:.bold,design:.rounded))
+                Text("HMH AudioSync 2.2").font(.system(size:17,weight:.bold,design:.rounded))
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
-                    Text(app.status)
-                    if let e=app.engine { Text("·  \(e.mode)") }
+                    Text(app.status).lineLimit(1)
+                    if let e=app.engine { Text("·  \(e.mode)").lineLimit(1) }
                 }.font(.system(size:12)).foregroundStyle(.secondary)
             }
             Spacer()
+            if app.tab != "Guide" {
+                Button("বাংলা গাইড") { app.tab="Guide" }.buttonStyle(.link)
+            } else if app.requested {
+                Button("Stop Sync") { app.stop() }.tint(.red)
+            }
             settings
         }
     }
@@ -279,8 +287,10 @@ struct MixerView: View {
                     Spacer()
                     SmallButton("xmark","Dismiss error") { app.error=nil }
                 }
-            } else if app.quiet {
-                Text("No signal yet. Play audio or check System Audio Recording in Settings.").foregroundStyle(.secondary)
+            } else if !app.requested || app.quiet || app.stalled {
+                Text(app.advice).foregroundStyle(.secondary)
+            } else if let text=app.appMessage {
+                Text(text).foregroundStyle(.orange)
             } else if let message=app.notice {
                 HStack {
                     Text(message)
@@ -316,7 +326,7 @@ struct MixerView: View {
                 Button { app.beginWizard() } label: {
                     Label("Auto Calibrate",systemImage:"mic").frame(maxWidth:.infinity)
                 }.disabled(app.engine == nil || app.testing != nil || app.active.count < 2)
-                Button { app.rebuild() } label: {
+                Button { app.rebuild(forceCapture:true) } label: {
                     Label("Re-Sync",systemImage:"arrow.triangle.2.circlepath").frame(maxWidth:.infinity)
                 }.disabled(!app.requested || app.busy || app.active.isEmpty)
             }.buttonStyle(.bordered).controlSize(.large)
@@ -335,16 +345,22 @@ struct MixerView: View {
     var body: some View {
         VStack(spacing:12) {
             header
+            if app.tab=="Guide" {
+                GuideView(app:app)
+            } else {
             master
-            messages
+            if app.tab != "Live" { messages }
             Picker("Mixer",selection:$app.tab) {
                 Text("Outputs").tag("Outputs")
                 Text("Apps").tag("Apps")
                 Text("Sound").tag("Sound")
+                Text("Live").tag("Live")
             }.pickerStyle(.segmented).labelsHidden()
             if app.tab == "Apps" { applications }
             else if app.tab == "Sound" { SoundView(app:app) }
+            else if app.tab == "Live" { LiveView(app:app) }
             else { outputList }
+            }
         }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
             .background(.regularMaterial).tint(sea)
             .sheet(isPresented:$app.wizard,onDismiss:{app.endWizard()}) { CalibrationView(app:app) }

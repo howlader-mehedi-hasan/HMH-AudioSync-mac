@@ -3,6 +3,7 @@ import Foundation
 
 // The real controller drives this sink without touching system audio, defaults or power state.
 private final class Sink: Playback {
+    var snapshot=SignalSnapshot()
     var speakers: [Endpoint] = []
     var rate = 48000.0, level = Float(0.1)
     var captured: UInt64 = 0
@@ -89,9 +90,38 @@ private final class Sink: Playback {
             precondition(!app.busy && app.error == nil && sink.speakers == expecting)
         }
         precondition(app.status == "Standby" && app.mic == mic && app.connected.count == 4)
+        precondition(app.tab == "Guide" && app.guideStep == 0 && app.advice.contains("Start Sync"))
         for i in app.mix.rooms.indices { app.mix.rooms[i].selected = true }
         app.toggle()
         try await settle([bt,hdmi,usb,jack])
+        sink.snapshot.errors=1
+        app.readMeters()
+        precondition(app.advice.contains("ফরম্যাট"))
+        func observe(_ peak:Float, _ mix:Float, _ output:Float, _ hint:String) {
+            let next=sink.snapshot.captured+512
+            sink.snapshot=SignalSnapshot(captured:next,frames:[next],raw:[0,peak],sources:["demo"],mix:mix,rendered:["BT":output])
+            app.readMeters()
+            precondition(app.advice.contains(hint))
+        }
+        observe(0,0,0,"Permission")
+        observe(0.25,0,0,"Apps")
+        observe(0.25,0.1,0,"ভলিউম")
+        observe(0.25,0.1,0.05,"বাফারে")
+        app.readMeters()
+        precondition(app.stalled && app.advice.contains("Re-Sync"))
+        app.rebuild(forceCapture:true)
+        try await settle([bt,hdmi,usb,jack])
+        precondition(!app.stalled && app.signals == SignalSnapshot())
+        for field in [\Tone.boost,\Tone.bass,\Tone.balance,\Tone.bands[5]] {
+            var tone=Tone()
+            tone[keyPath:field]=0.5
+            app.mix.tone=tone.edited(from:Tone())
+            precondition(sink.tones["BT"]?.enabled == true)
+            app.mix.tone=tone.edited(from:app.mix.tone!)
+            precondition(sink.tones["BT"]?.enabled == false)
+        }
+        app.mix.tone=nil
+        print("PASS: guide entry, input/mix/output diagnostics, format and stall recovery, slider activation and explicit bypass")
         app.mix.master = 0.5
         for i in app.mix.rooms.indices {
             let uid = app.mix.rooms[i].id
@@ -160,6 +190,7 @@ private final class Sink: Playback {
         app.refresh()
         app.stop()
         precondition(sink.closed && !app.requested && app.status == "Standby")
+        precondition(app.signals == SignalSnapshot() && !app.stalled)
         var routes=app.mix
         for i in routes.rooms.indices { routes.rooms[i].selected=false }
         let chrome=AudioApp(id:"com.google.chrome",name:"Chrome",processes:[40])

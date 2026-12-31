@@ -1,0 +1,133 @@
+import Foundation
+import CoreAudio
+
+// This diagnostic never creates a global tap. It targets only its own test children.
+// No speakers, default-device writes, microphones, user processes or audio files.
+@main struct TapCheck {
+    static func main() {
+        do { try run() } catch { print("CHECK UNAVAILABLE:",error.localizedDescription); exit(1) }
+    }
+    static func run() throws {
+        let def=HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0))
+        let alerts=HAL.value(HAL.system,kAudioHardwarePropertyDefaultSystemOutputDevice,UInt32(0))
+        guard let sink=HAL.devices().first(where:{$0.name=="BlackHole 2ch" && $0.transport==kAudioDeviceTransportTypeVirtual}),
+              sink.object != def, sink.object != alerts, sink.outputs==2 else { throw AudioFailure("Need an existing, non-default virtual test sink.") }
+        let args=CommandLine.arguments
+        if args.count==2 && ["--left","--right"].contains(args[1]) {
+            var token: AudioDeviceIOProcID?
+            let channel=args[1]=="--left" ? 0 : 1
+            let state=UnsafeMutablePointer<UInt64>.allocate(capacity:1)
+            state.initialize(to:0)
+            defer { state.deallocate() }
+            let rate=sink.rate
+            try HAL.checkPCM(sink.object,HAL.output,rate:rate,channels:2)
+            try requireAudio(AudioDeviceCreateIOProcIDWithBlock(&token,sink.object,nil) { _,_,_,out,_ in
+                var ch=0
+                for buffer in UnsafeMutableAudioBufferListPointer(out) {
+                    let count=Int(buffer.mDataByteSize/4)
+                    let width=Int(buffer.mNumberChannels)
+                    if let ptr=buffer.mData?.assumingMemoryBound(to:Float.self) {
+                        for i in 0..<count {
+                            ptr[i]=0
+                            if ch+i%width==channel {
+                                ptr[i]=0.008*Float(sin(2*Double.pi*Double(state.pointee)*1000/rate))
+                                state.pointee+=1
+                            }
+                        }
+                    }
+                    ch+=width
+                }
+            },"Open virtual test generator")
+            defer { AudioDeviceDestroyIOProcID(sink.object,token!) }
+            try requireAudio(AudioDeviceStart(sink.object,token),"Start virtual test generator")
+            Thread.sleep(forTimeInterval:10)
+            AudioDeviceStop(sink.object,token)
+            return
+        }
+        guard HAL.value(sink.object,kAudioDevicePropertyDeviceIsRunningSomewhere,UInt32(1))==0 else { throw AudioFailure("Test sink is busy.") }
+        var children=[Process](), taps=[AudioObjectID](), uids=[String]()
+        defer {
+            for id in taps { AudioHardwareDestroyProcessTap(id) }
+            for p in children where p.isRunning { p.terminate() }
+            print("Default unchanged:",def==HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0)))
+        }
+        for option in ["--left","--right"] {
+            let child=Process()
+            child.executableURL=URL(fileURLWithPath:args[0])
+            child.arguments=[option]
+            try child.run()
+            children.append(child)
+        }
+        Thread.sleep(forTimeInterval:0.6)
+        for child in children {
+            guard child.isRunning, let id=HAL.ids(HAL.system,kAudioHardwarePropertyProcessObjectList).first(where:{
+                HAL.value($0,kAudioProcessPropertyPID,Int32(0))==child.processIdentifier &&
+                HAL.value($0,kAudioProcessPropertyIsRunningOutput,UInt32(0))==1
+            }) else { throw AudioFailure("Test child is not producing audio.") }
+            let d=CATapDescription(stereoMixdownOfProcesses:[id])
+            d.uuid=UUID()
+            d.name="AudioSync private fixture"
+            d.isPrivate=true
+            d.muteBehavior = .mutedWhenTapped
+            if #available(macOS 26, *) { d.isProcessRestoreEnabled=false }
+            var tap=AudioObjectID(0)
+            try requireAudio(AudioHardwareCreateProcessTap(d,&tap),"Create isolated tap")
+            taps.append(tap)
+            let uid=HAL.string(tap,kAudioTapPropertyUID) ?? d.uuid.uuidString
+            uids.append(uid)
+            let fmt=HAL.value(tap,kAudioTapPropertyFormat,AudioStreamBasicDescription())
+            let desc: Unmanaged<CATapDescription>?=HAL.value(tap,kAudioTapPropertyDescription,Optional<Unmanaged<CATapDescription>>.none)
+            let readback=desc?.takeRetainedValue()
+            print("Tap",taps.count,"Hz",fmt.mSampleRate,"channels",fmt.mChannelsPerFrame,"mute when read",readback?.muteBehavior == .mutedWhenTapped)
+        }
+        let subs:[[String:Any]]=uids.map { [kAudioSubTapUIDKey:$0,kAudioSubTapDriftCompensationKey:true] }
+        let agg=try PrivateDevice([kAudioAggregateDeviceTapListKey:subs,kAudioAggregateDeviceTapAutoStartKey:false])
+        defer { withExtendedLifetime(agg) {} }
+        Thread.sleep(forTimeInterval:0.4)
+        let order: Unmanaged<CFArray>?=HAL.value(agg.id,kAudioAggregateDevicePropertyTapList,Optional<Unmanaged<CFArray>>.none)
+        let keys=order?.takeRetainedValue() as? [String] ?? []
+        let sr=HAL.value(agg.id,kAudioDevicePropertyNominalSampleRate,0.0)
+        print("Tap order",keys.map { uids.firstIndex(of:$0) ?? -1 },"subtaps",HAL.ids(agg.id,kAudioAggregateDevicePropertySubTapList).count,"rate",sr)
+        for fmt in HAL.streams(agg.id,HAL.input) { print("stream",fmt.mSampleRate,fmt.mChannelsPerFrame,fmt.mBitsPerChannel,fmt.mBytesPerFrame,fmt.mFormatFlags) }
+        try HAL.checkPCM(agg.id,HAL.input,rate:sr,channels:4)
+        let bus=ASCreate(sr,2)!
+        defer { ASDestroy(bus) }
+        let input=ASInput(bus)!
+        defer { ASClose(input) }
+        ASPrepareInput(input,1,false)
+        ASRouting(input,2,[1,0,0,1])
+        try requireAudio(ASStart(input,agg.id),"Start isolated tap")
+        Thread.sleep(forTimeInterval:0.6)
+        print("Input frames",ASFrames(input),"signal",ASLevel(bus))
+        guard keys.map({ $0.lowercased() }) == uids.map({ $0.lowercased() }) else { throw AudioFailure("Unexpected tap order") }
+        guard ASFrames(input)>0 && ASLevel(bus)>0.00001 else { throw AudioFailure("Capture silent. Check permission for diagnostic host.") }
+        guard let route=ASOutput(bus,48000,0,2,[2,2]) else { throw AudioFailure("Output") }
+        defer { ASClose(route) }
+        func samples(_ label:String) -> [Float] {
+            Thread.sleep(forTimeInterval:0.23)
+            var levels=[Float](repeating:0,count:4)
+            measureStereo(route,&levels)
+            print(label,levels,"raw",ASRawPeak(input,0),ASRawPeak(input,1),"format errors",ASFormatErrors(input))
+            return levels
+        }
+        ASSet(bus,0,1,0); ASSet(bus,1,1,0)
+        let first=samples("Isolated")
+        ASAppGain(input,0,0.25)
+        ASSet(bus,0,0.5,0)
+        let lower=samples("Output 50%, app 25%")
+        var bands=[Float](repeating:0,count:10)
+        bands[5]=6
+        ASSetTone(bus,0,48000,true,0,0,bands,0,false,0)
+        ASAppGain(input,0,0)
+        let eq=samples("EQ +6 dB, app muted")
+        ASRouting(input,2,[0,1,1,0])
+        ASAppGain(input,0,1)
+        let switched=samples("Switched")
+        guard first[0]>0.005,first[3]>0.005,first[1]<0.00001,first[2]<0.00001,
+              abs(lower[0]/first[0]-0.5)<0.03,abs(lower[3]/first[3]-0.25)<0.03,
+              abs(eq[0]/lower[0]-2)<0.06,eq[3]<0.00001,switched[0]<0.00001,switched[3]<0.00001,
+              switched[1]>0.005,switched[2]>0.005,ASEffectsActive(bus,0),!ASEffectsActive(bus,1)
+        else { throw AudioFailure("Signal path mismatch") }
+        print("PASS: real isolated Core Audio sources through production renderer")
+    }
+}
