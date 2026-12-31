@@ -72,10 +72,10 @@ struct AppPlan: Equatable {
         let processes: [AudioObjectID]
     }
     var stems: [Stem] = []
-    init(_ apps: [AudioApp] = [], levels: [String:AppLevel] = [:]) {
+    init(_ apps: [AudioApp] = [], levels: [String:AppLevel] = [:], meterAll: Bool = false) {
         guarded = levels.values.contains { $0.outputs != nil }
         var assigned = Set<AudioObjectID>()
-        for app in apps where guarded || (levels[app.id]?.gain ?? 1) != 1 {
+        for app in apps where meterAll || guarded || (levels[app.id]?.gain ?? 1) != 1 {
             let processes = app.processes.filter { assigned.insert($0).inserted }
             if !processes.isEmpty { stems.append(Stem(id:app.id,processes:processes)) }
         }

@@ -40,6 +40,16 @@ private final class Sink: Playback {
                      rate:uid == "BT" ? 44100 : 48000, latency:uid == "BT" ? 123 : 19, jack:jack)
         }
         let bt = device("BT",kAudioDeviceTransportTypeBluetooth)
+        let loop=Endpoint(uid:"loop",object:88,name:"BlackHole 2ch",transport:kAudioDeviceTransportTypeVirtual,inputs:2,outputs:2,rate:48000,latency:0)
+        let mac=Endpoint(uid:SystemOutput.uid,object:89,name:SystemOutput.name,transport:kAudioDeviceTransportTypeAggregate,inputs:2,outputs:2,rate:48000,latency:0)
+        func state(_ all:[Endpoint],_ selected:UInt32=0,_ members:[String]=["loop"],_ eligible:Bool=true) -> SystemOutput.State {
+            SystemOutput.assess(all,current:selected,members:members,selectable:eligible)
+        }
+        precondition(!mac.speaker && !loop.speaker && state([bt]) == .missing && state([loop]) == .available)
+        precondition(state([loop,mac]) == .ready && state([loop,mac],89) == .selected)
+        precondition(state([mac]) == .offline && state([loop,mac],0,["loop"],false) == .offline)
+        precondition(state([loop,mac],0,["BT"]) == .conflict)
+        print("PASS: system output readiness, selection, missing backing, modified aggregate, no self-routing")
         var hdmi = device("Display",kAudioDeviceTransportTypeHDMI,8)
         hdmi.stereo = [5,3]
         precondition(hdmi.pair == [4,2])
@@ -107,6 +117,7 @@ private final class Sink: Playback {
         observe(0.25,0,0,"Apps")
         observe(0.25,0.1,0,"ভলিউম")
         observe(0.25,0.1,0.05,"বাফারে")
+        precondition(app.inputPeak("demo")==0.25 && app.inputPeak("missing")==nil)
         app.readMeters()
         precondition(app.stalled && app.advice.contains("Re-Sync"))
         app.rebuild(forceCapture:true)

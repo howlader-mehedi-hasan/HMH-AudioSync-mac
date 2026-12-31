@@ -1,4 +1,5 @@
 import Foundation
+import AppKit
 import CoreAudio
 
 // This diagnostic never creates a global tap. It targets only its own test children.
@@ -10,10 +11,17 @@ import CoreAudio
     static func run() throws {
         let def=HAL.value(HAL.system,kAudioHardwarePropertyDefaultOutputDevice,UInt32(0))
         let alerts=HAL.value(HAL.system,kAudioHardwarePropertyDefaultSystemOutputDevice,UInt32(0))
-        guard let sink=HAL.devices().first(where:{$0.name=="BlackHole 2ch" && $0.transport==kAudioDeviceTransportTypeVirtual}),
-              sink.object != def, sink.object != alerts, sink.outputs==2 else { throw AudioFailure("Need an existing, non-default virtual test sink.") }
+        let devices=HAL.devices()
         let args=CommandLine.arguments
-        if args.count==2 && ["--left","--right"].contains(args[1]) {
+        let useSystem=args.contains("--system")
+        guard NSRunningApplication.runningApplications(withBundleIdentifier:"site.howlader.AudioSync").isEmpty else {
+            throw AudioFailure("Quit AudioSync before this isolated test.")
+        }
+        if useSystem && SystemOutput.inspect(devices) != .ready { throw AudioFailure("System test output unavailable.") }
+        guard let backing=SystemOutput.backing(devices),
+              let sink=useSystem ? devices.first(where:{$0.uid==SystemOutput.uid}) : Optional(backing),
+              sink.object != def, sink.object != alerts, sink.outputs==2 else { throw AudioFailure("Need an existing, non-default virtual test sink.") }
+        if args.count>1 && ["--left","--right"].contains(args[1]) {
             var token: AudioDeviceIOProcID?
             let channel=args[1]=="--left" ? 0 : 1
             let state=UnsafeMutablePointer<UInt64>.allocate(capacity:1)
@@ -44,7 +52,7 @@ import CoreAudio
             AudioDeviceStop(sink.object,token)
             return
         }
-        guard HAL.value(sink.object,kAudioDevicePropertyDeviceIsRunningSomewhere,UInt32(1))==0 else { throw AudioFailure("Test sink is busy.") }
+        guard !SystemOutput.inUse(backing.object), !SystemOutput.inUse(sink.object) else { throw AudioFailure("Test sink is busy.") }
         var children=[Process](), taps=[AudioObjectID](), uids=[String]()
         defer {
             for id in taps { AudioHardwareDestroyProcessTap(id) }
@@ -54,7 +62,7 @@ import CoreAudio
         for option in ["--left","--right"] {
             let child=Process()
             child.executableURL=URL(fileURLWithPath:args[0])
-            child.arguments=[option]
+            child.arguments=useSystem ? [option,"--system"]:[option]
             try child.run()
             children.append(child)
         }
@@ -128,6 +136,6 @@ import CoreAudio
               abs(eq[0]/lower[0]-2)<0.06,eq[3]<0.00001,switched[0]<0.00001,switched[3]<0.00001,
               switched[1]>0.005,switched[2]>0.005,ASEffectsActive(bus,0),!ASEffectsActive(bus,1)
         else { throw AudioFailure("Signal path mismatch") }
-        print("PASS: real isolated Core Audio sources through production renderer")
+        print("PASS: real isolated Core Audio sources through production renderer. System output:",useSystem)
     }
 }

@@ -1,14 +1,22 @@
-# HMH AudioSync 2.2
+# HMH AudioSync 2.3
 
-A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. No package downloads, virtual audio drivers or cloud services are needed.
+A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. The optional Mac output uses an existing BlackHole 2ch device.
 
 [বাংলা ব্যবহার নির্দেশিকা](Resources/Guide-BN.html) · [Test report](TEST-REPORT.md)
 
 ## Start and check playback
 
-Each launch opens an eight-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.2.
+Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.3.
 
 Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+
+## Menu bar and Mac output
+
+Click the waveform to open the full dropdown mixer. Its tabs, guide, inline calibration and regular window use a single controller. Click outside to dismiss or use **… → Open Mixer Window**. Closing either view leaves audio running.
+
+The **Mac** tab manages a persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The aggregate and its backing are excluded from speaker selection. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
+
+Select physical speakers and start sync before optionally choosing HMH AudioSync under macOS Sound → Output. **Switch back to the previous physical device before stopping or quitting. Without a running mixer this virtual output can be silent.** No default-device writes occur. Use **Mac → Remove Mac Output…** after switching away and stopping use to remove only the managed aggregate. Adding and removing are explicit actions.
 
 ## Select outputs
 
@@ -24,7 +32,7 @@ While any explicit route is saved, every identified active app gets its own ster
 
 ## App mixer and sound
 
-**Apps** discovers Core Audio clients, groups helpers by their enclosing bundle and stores levels locally. Each adjusted app gets its own stereo tap. A residual tap excludes those processes and AudioSync. One private aggregate clocks the pairs. Its order and format are checked before use. Live replacements warm up without writing, then take over the single input timeline. Existing stems ramp changes over 8 ms. With no explicit routes, new clients can play through the residual until discovery and handoff. Protected audio, unidentifiable clients and shared browser processes limit separation. Run `.build/probe --apps` to check discovery counts without starting capture.
+**Apps** discovers Core Audio clients, groups helpers by their enclosing bundle and stores levels locally. Each identified playing app gets its own stereo tap and pre-gain meter, even at 100%. A residual tap excludes those processes and AudioSync. One private aggregate clocks the pairs. Its order and format are checked before use. Live replacements warm up without writing, then take over the single input timeline. Existing stems ramp changes over 8 ms. With no explicit routes, new clients can play through the residual until discovery and handoff. Protected audio, unidentifiable clients and shared browser processes limit separation. Run `.build/probe --apps` to check discovery counts without starting capture.
 
 **Sound** offers a global default and per-output overrides. Processing defaults to bypass. EQ and bass coefficients are computed outside the callback. Each output uses its own rate, state, stereo-linked peak limiter and a 12 ms transition when settings change. Music, Movie, Voice and Night are starting curves. Night lowers the sample peak ceiling from 0.98 to 0.32 while the preset curve and boost remain unchanged. The optional stereo headphone simulation uses opposite-ear filtering and short reflections. The direct path has no extra queue. Test and calibration tones bypass these effects. No driver, network service or sound menu changes are required.
 
@@ -41,7 +49,7 @@ This signs a local build ad hoc. Rebuilding or moving the bundle may require gra
 
 ## Diagnostics
 
-For an optional live test, run `make .build/tapcheck` then `.build/tapcheck` with an existing idle, non-default BlackHole 2ch test sink. The diagnostic taps only its own two generated child streams and renders into memory. It never selects an output in macOS or installs a driver. It exercises Core Audio and the production renderer independently of the GUI's permission and hardware playback. The normal test suite does not run this probe.
+Use `make .build/systemcheck` and `.build/systemcheck` to inspect the public output. The optional `--add` flag creates it if absent. Quit AudioSync for the isolated tap checks. Use `.build/tapcheck --system` to exercise the new public output when idle and unselected. For an optional live test of the backing device, run `make .build/tapcheck` then `.build/tapcheck` with an existing idle, non-default BlackHole 2ch test sink. The diagnostic taps only its own two generated child streams and renders into memory. It never selects an output in macOS or installs a driver. It exercises Core Audio and the production renderer independently of the GUI's permission and hardware playback. The normal test suite does not run this probe.
 
 ```sh
 make check

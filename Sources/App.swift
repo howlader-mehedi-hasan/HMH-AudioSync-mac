@@ -4,6 +4,7 @@ import SwiftUI
 @main @MainActor final class AudioSyncApp: NSObject, NSApplicationDelegate, NSWindowDelegate {
     private var item: NSStatusItem!
     private var window: NSWindow!
+    private let tray=NSPopover()
     private var app: Controller!
     static func main() {
         let instance=NSApplication.shared
@@ -36,12 +37,18 @@ import SwiftUI
         menu.addItem(withTitle:"HMH AudioSync",action:nil,keyEquivalent:"").submenu=actions
         menu.addItem(withTitle:"Edit",action:nil,keyEquivalent:"").submenu=edit
         NSApp.mainMenu=menu
-        let host=NSHostingView(rootView:MixerView(app:app,help:{
+        let help: () -> Void = {
             if let guide=Bundle.main.url(forResource:"Guide-BN",withExtension:"html") {
                 NSWorkspace.shared.open(guide)
             }
-        }))
+        }
+        let host=NSHostingView(rootView:MixerView(app:app,help:help))
         host.sizingOptions=[]
+        let dropdown=NSHostingController(rootView:MixerView(app:app,help:help,openWindow:{ [weak self] in self?.show() }))
+        dropdown.sizingOptions=[]
+        tray.contentViewController=dropdown
+        tray.behavior = .transient
+        tray.animates=false
         let h=min(652,(NSScreen.main?.visibleFrame.height ?? 760)-70)
         window=NSWindow(contentRect:NSRect(x:0,y:0,width:440,height:h),
                         styleMask:[.titled,.closable,.resizable],backing:.buffered,defer:false)
@@ -64,9 +71,17 @@ import SwiftUI
     func applicationWillTerminate(_ notification: Notification) { app?.stop() }
     func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool { false }
     @objc private func toggle() {
-        if window.isKeyWindow && !app.wizard { window.orderOut(nil) } else { show() }
+        if tray.isShown { tray.performClose(nil); return }
+        guard let button=item.button else { show(); return }
+        window.orderOut(nil)
+        if app.tab=="Guide" { app.tab="Outputs" }
+        let available=button.window?.screen?.visibleFrame.height ?? 760
+        tray.contentSize=NSSize(width:448,height:min(690,max(390,available-54)))
+        tray.show(relativeTo:button.bounds,of:button,preferredEdge:.minY)
+        tray.contentViewController?.view.window?.makeKey()
     }
     private func show() {
+        tray.performClose(nil)
         NSApp.activate(ignoringOtherApps:true)
         window.makeKeyAndOrderFront(nil)
     }

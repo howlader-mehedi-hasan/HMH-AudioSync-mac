@@ -16,14 +16,19 @@ private struct Lesson {
             "অনুমতি না পেলে … → System Audio Permission… খুলুন। Privacy & Security → Screen & System Audio Recording অথবা System Audio Recording-এ HMH AudioSync চালু করুন।",
             "প্রয়োজনে Quit HMH AudioSync দিয়ে বন্ধ করে আবার খুলুন এবং Start Sync চাপুন। Microphone অনুমতি শুধু Auto Calibrate-এর জন্য।"
         ],tab:"Outputs"),
+        Lesson(title:"Mac-এর Sound Output",icon:"desktopcomputer",lines:[
+            "Mac ট্যাবে Available in Sound থাকলে আউটপুটটি তৈরি আছে। না থাকলে সিঙ্ক বন্ধ করে Add HMH AudioSync to Sound চাপুন। এর জন্য BlackHole 2ch লাগে।",
+            "Start Sync চালু করে Open Mac Sound Settings… → Output → HMH AudioSync বাছতে পারেন। এই ধাপটি ঐচ্ছিক।",
+            "সিঙ্ক বন্ধ থাকলে এই আউটপুটে শব্দ শোনা যাবে না। Stop Sync বা Quit করার আগে Mac-এর আগের আউটপুট আবার বাছুন।"
+        ],tab:"Mac"),
         Lesson(title:"শব্দ বদলাচ্ছে কি না দেখুন",icon:"waveform",lines:[
             "সাধারণ অডিও ফাইল চালান। Live খুলে Input, Mix ও Output-এর মিটার দেখুন। ফ্রেম বাড়লেও সিগন্যাল নীরব হতে পারে।",
             "Master volume কমান। তারপর একটি ডিভাইসের স্লাইডার বা স্পিকার আইকন দিয়ে শুধু সেটির ভলিউম বা মিউট পরীক্ষা করুন।",
-            "এগুলো AudioSync-এর সফটওয়্যার কন্ট্রোল। Mac-এর Sound মেনু, ডিফল্ট আউটপুট, কিবোর্ড বা স্পিকারের নিজস্ব ভলিউম বদলাবে না।"
+            "এগুলো AudioSync-এর সফটওয়্যার কন্ট্রোল। Mac-এর ডিফল্ট আউটপুট, কিবোর্ড বা স্পিকারের নিজস্ব ভলিউম বদলাবে না।"
         ],tab:"Live"),
         Lesson(title:"এক অ্যাপ, আলাদা আউটপুট",icon:"square.stack.3d.up",lines:[
             "Apps → Output → Default নিলে Outputs-এর টিক দেওয়া গ্রুপে বাজবে। আলাদা ডিভাইস বাছলে ওই অ্যাপ শুধু সেগুলোতে বাজবে।",
-            "যেমন Chrome-এ শুধু HDMI আর Spotify-তে দুই M4 বাছুন। একই ব্রাউজারের ট্যাবগুলো একসঙ্গে নিয়ন্ত্রিত হয়।",
+            "Chrome-এ শুধু HDMI আর Spotify-তে দুই M4 বাছুন। স্লাইডারের নিচে Input মিটার মিউটের আগের লেভেল দেখায়। একই ব্রাউজারের ট্যাবগুলো একসঙ্গে নিয়ন্ত্রিত হয়।",
             "সব টিক সরালে No outputs · silent। offline ডিভাইস ফিরলে নিজে থেকে যোগ হবে। Reset করলে ভলিউম ও রুট দুটোই ডিফল্টে ফেরে।"
         ],tab:"Apps"),
         Lesson(title:"EQ ও হেডফোন",icon:"slider.horizontal.3",lines:[
@@ -42,8 +47,8 @@ private struct Lesson {
             "Output আছে অথচ শুনছেন না? ডিভাইসের ভলিউম ও সংযোগ দেখুন। ভুল স্পিকারে বাজলে Apps → Output পরীক্ষা করে Re-Sync চাপুন।"
         ],tab:"Live"),
         Lesson(title:"বন্ধ করুন ও ফিরে আসুন",icon:"stop.circle",lines:[
-            "উইন্ডো বন্ধ করলেও সিঙ্ক চলবে। মেনু বারের তরঙ্গ চিহ্নে ক্লিক করলে মিক্সার আবার খুলবে।",
-            "আগে গান থামান। Stop Sync চাপলে Mac-এর সাধারণ আউটপুটে প্লেব্যাক ফিরবে। পুরো অ্যাপ বন্ধ করতে … → Quit HMH AudioSync চাপুন।",
+            "মেনু বারের তরঙ্গ চিহ্নে ক্লিক করলে সব কন্ট্রোলসহ ড্রপডাউন খুলবে। বাইরে ক্লিক করলে সিঙ্ক চলবে। আলাদা উইন্ডোতে ফিরতে … → Open Mixer Window চাপুন।",
+            "গান থামিয়ে Mac-এর আগের আউটপুটে ফিরুন। Stop Sync চাপুন। পুরো অ্যাপ বন্ধ করতে … → Quit HMH AudioSync চাপুন।",
             "আবার চালু করলে গ্রুপ, অ্যাপের রুট, EQ ও সময় সেভ থাকবে। নতুন সেশনে Start Sync চাপুন। বাংলা গাইড বোতামে আবার এই ধাপগুলো পাবেন।"
         ],tab:"Outputs")
     ]

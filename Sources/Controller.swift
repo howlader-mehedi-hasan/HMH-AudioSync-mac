@@ -71,7 +71,7 @@ extension Engine: Playback {
     private func syncApps(force: Bool = false) {
         guard let e=engine as? Engine else { return }
         e.updateApps(mix.inputMix)
-        let plan = AppPlan(apps,levels:mix.levels)
+        let plan = AppPlan(apps,levels:mix.levels,meterAll:true)
         guard plan != preparing else { return }
         cancelApps()
         guard force || e.appPlan != plan else { return }
@@ -103,6 +103,27 @@ extension Engine: Playback {
     @Published var notice: String?
     @Published var tab = "Guide"
     @Published var guideStep = 0
+    @Published private(set) var systemOutput=SystemOutput.State.missing
+    @Published private(set) var editingOutput=false
+    @Published var confirmRemoval=false
+    func editOutput(add: Bool) {
+        guard observe, !editingOutput, !requested, !busy else { return }
+        editingOutput=true
+        error=nil
+        Task {
+            do {
+                try await Task.detached {
+                    if add { try SystemOutput.add() } else { try SystemOutput.remove() }
+                }.value
+            } catch { self.error=error.localizedDescription }
+            editingOutput=false
+            refresh()
+        }
+    }
+    func inputPeak(_ id:String) -> Float? {
+        guard engine != nil, let i=signals.sources.firstIndex(of:id), signals.raw.indices.contains(i+1) else { return nil }
+        return signals.raw[i+1]
+    }
     @Published private(set) var signals=SignalSnapshot()
     @Published private(set) var stalled=false
     func readMeters() {
@@ -213,7 +234,12 @@ extension Engine: Playback {
     func refresh() {
         guard !sleeping && !busy else { return }
         let prior = active
-        let now = inventory().filter { $0.speaker || $0.mic }
+        let all=inventory()
+        if observe {
+            let state=SystemOutput.inspect(all)
+            if state != systemOutput { systemOutput=state }
+        }
+        let now = all.filter { $0.speaker || $0.mic }
         if now != devices {
             devices = now
             mix.discover(now)
@@ -312,7 +338,7 @@ extension Engine: Playback {
         }
         busy=true
         let openPlayback = self.openPlayback
-        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.levels)
+        let inputMix=mix.inputMix, plan=AppPlan(apps,levels:mix.levels,meterAll:true)
         let previousTask = pending
         pending = Task {
             await previousTask?.value

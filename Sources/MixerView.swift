@@ -207,6 +207,12 @@ struct MixerView: View {
                                 .buttonStyle(.link).disabled(app.busy || binding.wrappedValue == AppLevel())
                         }
                         Level(volume:binding.volume,muted:binding.muted,label:client.name)
+                        if let peak=app.inputPeak(client.id), !client.processes.isEmpty {
+                            SignalMeter(name:"Input · before app volume",peak:peak)
+                        } else if !client.processes.isEmpty {
+                            Text(app.requested ? "Waiting for app input…" : "Start Sync to see this app’s level.")
+                                .foregroundStyle(.secondary).font(.caption)
+                        }
                         OutputChooser(app:app,level:binding,client:client).disabled(app.busy)
                     }.padding(12).background(.background.opacity(0.57),in:RoundedRectangle(cornerRadius:14))
                 }
@@ -227,8 +233,11 @@ struct MixerView: View {
 
     @ObservedObject var app: Controller
     let help: () -> Void
+    var openWindow: (() -> Void)? = nil
     private var settings: some View {
         Menu {
+            if let openWindow { Button("Open Mixer Window",action:openWindow) }
+            Button("Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }
             Button("Bluetooth Settings…") { openSettings("com.apple.BluetoothSettings") }
             Button("System Audio Permission…") { openSettings("com.apple.preference.security?Privacy_ScreenCapture") }
             Button("Microphone Permission…") { openSettings("com.apple.preference.security?Privacy_Microphone") }
@@ -244,7 +253,7 @@ struct MixerView: View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync 2.2").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("HMH AudioSync 2.3").font(.system(size:17,weight:.bold,design:.rounded))
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
                     Text(app.status).lineLimit(1)
@@ -252,6 +261,9 @@ struct MixerView: View {
                 }.font(.system(size:12)).foregroundStyle(.secondary)
             }
             Spacer()
+            if let openWindow {
+                SmallButton("macwindow","Open Mixer Window",action:openWindow)
+            }
             if app.tab != "Guide" {
                 Button("বাংলা গাইড") { app.tab="Guide" }.buttonStyle(.link)
             } else if app.requested {
@@ -272,7 +284,7 @@ struct MixerView: View {
                         .fontWeight(.semibold).frame(minWidth:95)
                 }.buttonStyle(.borderedProminent).tint(app.requested ? Color.red:Color(red:0,green:0.43,blue:0.41))
                     .controlSize(.large)
-                    .disabled(!app.requested && ((app.active.isEmpty && !app.mix.hasRoutes) || app.testing != nil))
+                    .disabled(!app.requested && (app.editingOutput || (app.active.isEmpty && !app.mix.hasRoutes) || app.testing != nil))
             }
             Level(volume:$app.mix.master,muted:$app.mix.muted,label:"all speakers")
                 .controlSize(.large)
@@ -338,32 +350,40 @@ struct MixerView: View {
                         .disabled(app.testing != nil)
                 }.font(.caption).foregroundStyle(.secondary)
             } else {
-                Text("Close this window to keep AudioSync in the menu bar.").font(.caption).foregroundStyle(.secondary)
+                Text(openWindow == nil ? "Click the menu bar waveform for all controls." : "Click outside to close. Sync keeps running.").font(.caption).foregroundStyle(.secondary)
             }
         }
     }
     var body: some View {
         VStack(spacing:12) {
             header
-            if app.tab=="Guide" {
+            if app.wizard {
+                ScrollView { CalibrationView(app:app) }
+            } else if app.tab=="Guide" {
                 GuideView(app:app)
             } else {
             master
-            if app.tab != "Live" { messages }
+            if app.systemOutput == .selected {
+                Button("Mac → HMH AudioSync · Stop Sync-এর আগে Mac Output বদলান") {
+                    openSettings("com.apple.Sound-Settings.extension")
+                }.buttonStyle(.link).font(.callout)
+            }
+            if app.tab != "Live" && app.tab != "Mac" { messages }
             Picker("Mixer",selection:$app.tab) {
                 Text("Outputs").tag("Outputs")
                 Text("Apps").tag("Apps")
                 Text("Sound").tag("Sound")
                 Text("Live").tag("Live")
+                Text("Mac").tag("Mac")
             }.pickerStyle(.segmented).labelsHidden()
             if app.tab == "Apps" { applications }
             else if app.tab == "Sound" { SoundView(app:app) }
             else if app.tab == "Live" { LiveView(app:app) }
+            else if app.tab == "Mac" { MacOutputView(app:app) }
             else { outputList }
             }
         }.padding(.horizontal,20).padding(.top,12).padding(.bottom,16)
             .background(.regularMaterial).tint(sea)
-            .sheet(isPresented:$app.wizard,onDismiss:{app.endWizard()}) { CalibrationView(app:app) }
     }
     private var outputList: some View {
         VStack(spacing:12) {
@@ -453,7 +473,48 @@ private struct CalibrationView: View {
                     Button("Apply delays") { app.applyCalibration() }.buttonStyle(.borderedProminent)
                 }
             }
-        }.padding(24).frame(width:430).fixedSize(horizontal:false,vertical:true)
-            .interactiveDismissDisabled(app.recording)
+        }.padding(12).frame(maxWidth:.infinity).fixedSize(horizontal:false,vertical:true)
+    }
+}
+
+private struct MacOutputView: View {
+    @ObservedObject var app: Controller
+    var body: some View {
+        ScrollView {
+            VStack(alignment:.leading,spacing:13) {
+                Label("HMH AudioSync",systemImage:"desktopcomputer").font(.title2.bold())
+                Text(app.editingOutput ? "Updating…" : app.systemOutput.label)
+                    .font(.headline).foregroundStyle(sea)
+                if let error=app.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
+                if app.systemOutput == .available {
+                    Button("Add HMH AudioSync to Sound") { app.editOutput(add:true) }
+                        .buttonStyle(.borderedProminent).disabled(app.requested || app.editingOutput)
+                    Text("Stop Sync করে এই Mac-এর BlackHole 2ch দিয়ে আউটপুট যোগ করুন।")
+                }
+                if app.systemOutput == .missing || app.systemOutput == .offline || app.systemOutput == .conflict {
+                    Text("BlackHole 2ch ও Audio MIDI Setup পরীক্ষা করুন। অন্য ডিভাইস বেছে রেখেও Start Sync ব্যবহার করতে পারবেন।")
+                }
+                Text("১। Outputs থেকে স্পিকার বেছে Start Sync চাপুন।")
+                Text("২। চাইলে Sound → Output থেকে HMH AudioSync বাছুন। Apps থেকে প্রতিটি অ্যাপের গন্তব্য ঠিক করুন।")
+                Button("Open Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }
+                Text("৩। Stop Sync বা Quit করার আগে Sound থেকে আগের স্পিকারটি আবার বাছুন। সিঙ্ক বন্ধ থাকলে এই ভার্চুয়াল আউটপুটে কিছু শোনা যাবে না।")
+                Divider()
+                Text("এই আউটপুট BlackHole 2ch ব্যবহার করে। অন্য রেকর্ডিং অ্যাপে BlackHole বা HMH AudioSync ইনপুট বাছলে সেটি অডিও পেতে পারে। AudioSync নিজে Mac-এর ডিফল্ট বদলায় না।")
+                    .font(.callout).foregroundStyle(.secondary)
+                if app.systemOutput == .ready {
+                    if app.confirmRemoval {
+                        Text("শুধু HMH AudioSync আউটপুটটি Mac থেকে সরাবেন?")
+                        HStack {
+                            Button("Cancel") { app.confirmRemoval=false }
+                            Button("Remove",role:.destructive) { app.confirmRemoval=false; app.editOutput(add:false) }
+                                .disabled(app.requested || app.editingOutput)
+                        }
+                    } else {
+                        Button("Remove Mac Output…") { app.confirmRemoval=true }.disabled(app.requested || app.editingOutput)
+                    }
+                }
+            }.fixedSize(horizontal:false,vertical:true).frame(maxWidth:.infinity,alignment:.leading)
+                .padding(14).background(.background.opacity(0.6),in:RoundedRectangle(cornerRadius:14))
+        }
     }
 }
