@@ -282,7 +282,7 @@ struct MixerView: View {
         HStack(spacing:10) {
             Image(nsImage:NSApp.applicationIconImage).resizable().frame(width:46,height:46)
             VStack(alignment:.leading,spacing:3) {
-                Text("HMH AudioSync 2.5").font(.system(size:17,weight:.bold,design:.rounded))
+                Text("HMH AudioSync 2.6").font(.system(size:17,weight:.bold,design:.rounded))
                 HStack(spacing:6) {
                     Circle().fill(app.engine == nil ? Color.secondary:sea).frame(width:7,height:7)
                     Text(app.status).lineLimit(1)
@@ -305,6 +305,7 @@ struct MixerView: View {
         VStack(spacing:10) {
             HStack {
                 Text("Master volume").font(.system(size:15,weight:.semibold))
+                if app.masterLinked { Label("Mac",systemImage:"link").foregroundStyle(sea) }
                 Spacer()
                 Button {
                     app.toggle()
@@ -411,7 +412,7 @@ struct MixerView: View {
                 GuideView(app:app)
             } else {
             master
-            if app.systemOutput == .selected {
+            if app.systemOutput == .selected || app.nativeSelected {
                 Button("Mac → HMH AudioSync · Stop Sync-এর আগে Mac Output বদলান") {
                     openSettings("com.apple.Sound-Settings.extension")
                 }.buttonStyle(.link).font(.callout)
@@ -464,7 +465,7 @@ struct MixerView: View {
                             Image(systemName:"info.circle")
                             Text(device.name).lineLimit(1)
                             Spacer()
-                            Text(device.uid == SystemOutput.uid ? "Mixer input · Mac" : "Unavailable")
+                            Text(device.uid == SystemOutput.nativeUID ? "Native · Mac" : device.uid == SystemOutput.uid ? "Legacy · Mac" : "Unavailable")
                                 .font(.caption).foregroundStyle(.secondary)
                         }.padding(10).background(.background.opacity(0.5),in:RoundedRectangle(cornerRadius:12))
                     }
@@ -560,15 +561,24 @@ private struct MacOutputView: View {
         ScrollView {
             VStack(alignment:.leading,spacing:13) {
                 Label("HMH AudioSync",systemImage:"desktopcomputer").font(.title2.bold())
-                Text(app.editingOutput ? "Updating…" : app.systemOutput.label)
+                Text(app.masterIssue ? "Mac controls unavailable" : app.masterLinked ? "Mac volume linked" :
+                    app.nativeAvailable ? "Native driver available" : app.editingOutput ? "Updating…" : app.systemOutput.label)
                     .font(.headline).foregroundStyle(sea)
+                if app.nativeAvailable || app.nativeSelected {
+                    Text("Native ডিভাইস বাছলে Mac-এর বর্তমান ভলিউম ও মিউট মাস্টারে আসবে। এরপর কিবোর্ড, Sound বা অ্যাপ থেকে বদলাতে পারবেন।")
+                    if app.systemOutput == .ready || app.systemOutput == .selected {
+                        Text("একই নামে দুটি আউটপুট আছে। ভলিউম স্লাইডার সক্রিয় আছে এমনটি বাছুন। Remove Mac Output শুধু পুরোনো ডিভাইস সরায়।").foregroundStyle(.orange)
+                    }
+                } else {
+                    Text("Native driver পাওয়া যায়নি। পুরোনো আউটপুটে শুধু অ্যাপের Master volume কাজ করে।")
+                }
                 if let error=app.error { Text(error).foregroundStyle(.red).textSelection(.enabled) }
-                if app.systemOutput == .available {
+                if !app.nativeAvailable && app.systemOutput == .available {
                     Button("Add HMH AudioSync to Sound") { app.editOutput(add:true) }
                         .buttonStyle(.borderedProminent).disabled(app.requested || app.editingOutput)
                     Text("Stop Sync করে এই Mac-এর BlackHole 2ch দিয়ে আউটপুট যোগ করুন।")
                 }
-                if app.systemOutput == .missing || app.systemOutput == .offline || app.systemOutput == .conflict {
+                if !app.nativeAvailable && (app.systemOutput == .missing || app.systemOutput == .offline || app.systemOutput == .conflict) {
                     Text("BlackHole 2ch ও Audio MIDI Setup পরীক্ষা করুন। অন্য ডিভাইস বেছে রেখেও Start Sync ব্যবহার করতে পারবেন।")
                 }
                 Text("১। Outputs থেকে স্পিকার বেছে Start Sync চাপুন।")
@@ -576,7 +586,7 @@ private struct MacOutputView: View {
                 Button("Open Mac Sound Settings…") { openSettings("com.apple.Sound-Settings.extension") }
                 Text("৩। Stop Sync বা Quit করার আগে Sound থেকে আগের স্পিকারটি আবার বাছুন। সিঙ্ক বন্ধ থাকলে এই ভার্চুয়াল আউটপুটে কিছু শোনা যাবে না।")
                 Divider()
-                Text("এই আউটপুট BlackHole 2ch ব্যবহার করে। অন্য রেকর্ডিং অ্যাপে BlackHole বা HMH AudioSync ইনপুট বাছলে সেটি অডিও পেতে পারে। AudioSync নিজে Mac-এর ডিফল্ট বদলায় না।")
+                Text("Native ডিভাইসে BlackHole লাগে না। পুরোনো আউটপুট BlackHole 2ch ব্যবহার করে। অন্য রেকর্ডিং অ্যাপে ওই ইনপুট বাছলে সেটি অডিও পেতে পারে। AudioSync নিজে Mac-এর ডিফল্ট বদলায় না।")
                     .font(.callout).foregroundStyle(.secondary)
                 if app.systemOutput == .ready {
                     if app.confirmRemoval {

@@ -87,7 +87,8 @@ struct Endpoint: Equatable, Identifiable {
     var speaker: Bool { kind != nil }
     var independentOnly: Bool { [.builtIn,.wired,.virtual,.aggregate,.airPlay,.other].contains(kind) }
     var listed: Bool {
-        !hidden && outputs>0 && (!hardwareUID.hasPrefix("site.howlader.AudioSync.") || hardwareUID==SystemOutput.uid)
+        !hidden && outputs>0 && (!hardwareUID.hasPrefix("site.howlader.AudioSync.") ||
+            hardwareUID==SystemOutput.uid || hardwareUID==SystemOutput.nativeUID)
     }
     static func overlaps(_ devices:[Endpoint]) -> Bool {
         var seen=Set<String>()

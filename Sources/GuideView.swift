@@ -17,14 +17,14 @@ private struct Lesson {
             "প্রয়োজনে Quit HMH AudioSync দিয়ে বন্ধ করে আবার খুলুন এবং Start Sync চাপুন। Microphone অনুমতি শুধু Auto Calibrate-এর জন্য।"
         ],tab:"Outputs"),
         Lesson(title:"Mac-এর Sound Output",icon:"desktopcomputer",lines:[
-            "Mac ট্যাবে Available in Sound থাকলে আউটপুটটি তৈরি আছে। না থাকলে সিঙ্ক বন্ধ করে Add HMH AudioSync to Sound চাপুন। এর জন্য BlackHole 2ch লাগে।",
-            "Start Sync চালু করে Open Mac Sound Settings… → Output → HMH AudioSync বাছতে পারেন। এই ধাপটি ঐচ্ছিক।",
+            "Mac ট্যাবে Native driver available দেখলে সিস্টেম ভলিউম সমর্থিত ড্রাইভার শনাক্ত হয়েছে। পুরোনো BlackHole আউটপুটে শুধু অ্যাপের মাস্টার কাজ করে।",
+            "গান থামিয়ে Start Sync চাপুন। Open Mac Sound Settings… → Output → HMH AudioSync বাছুন। Mac volume linked দেখলে কিবোর্ড দিয়ে ভলিউম কমিয়ে গান চালান।",
             "সিঙ্ক বন্ধ থাকলে এই আউটপুটে শব্দ শোনা যাবে না। Stop Sync বা Quit করার আগে Mac-এর আগের আউটপুট আবার বাছুন।"
         ],tab:"Mac"),
         Lesson(title:"শব্দ বদলাচ্ছে কি না দেখুন",icon:"waveform",lines:[
             "সাধারণ অডিও ফাইল চালান। Live খুলে Input, Mix ও Output-এর মিটার দেখুন। ফ্রেম বাড়লেও সিগন্যাল নীরব হতে পারে।",
             "Master volume কমান। তারপর একটি ডিভাইসের স্লাইডার বা স্পিকার আইকন দিয়ে শুধু সেটির ভলিউম বা মিউট পরীক্ষা করুন।",
-            "এগুলো AudioSync-এর সফটওয়্যার কন্ট্রোল। Mac-এর ডিফল্ট আউটপুট, কিবোর্ড বা স্পিকারের নিজস্ব ভলিউম বদলাবে না।"
+            "মাস্টারের পাশে Mac দেখলে কিবোর্ড, Sound মেনু ও মাস্টার একসঙ্গে বদলায়। প্রতিটি স্পিকারের আলাদা স্লাইডার তার নিজের অনুপাত রাখে।"
         ],tab:"Live"),
         Lesson(title:"এক অ্যাপ, আলাদা আউটপুট",icon:"square.stack.3d.up",lines:[
             "All apps চালু থাকলে আগে App routes বাছুন। Apps → Output → Default নিলে টিক দেওয়া গ্রুপে বাজবে। আলাদা ডিভাইস বাছলে ওই অ্যাপ শুধু সেগুলোতে বাজবে।",

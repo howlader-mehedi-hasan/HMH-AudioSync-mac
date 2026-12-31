@@ -26,7 +26,7 @@ app: .build/AudioSync .build/AudioSync.icns Resources/Info.plist Resources/Guide
 	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
 .build/signaltests: Tests/SignalTests.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO)
 	$(SWIFT) -O $^ -lc++ -o $@
-.build/routingtests: Tests/RoutingTests.swift Sources/Controller.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO)
+.build/routingtests: Tests/RoutingTests.swift Sources/MacVolume.swift Sources/Controller.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO)
 	$(SWIFT) -O $^ -lc++ -o $@
 .build/dsptests: Tests/DSPTests.cpp Sources/Render.cpp Sources/Render.h Sources/DSP.hpp | .build
 	clang++ $(CXXFLAGS) $< -framework CoreAudio -o $@
@@ -48,3 +48,29 @@ check: .build/rendertests .build/signaltests .build/routingtests .build/dsptests
 
 .build/systemcheck: Sources/Devices.swift Sources/SystemOutput.swift Tools/SystemCheck.swift | .build
 	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 $^ -o $@
+
+DRIVER = .build/HMHAudioSync.driver
+.PHONY: driver
+driver: $(DRIVER)/Contents/MacOS/HMHAudioSync
+	codesign --verify --strict "$(DRIVER)"
+$(DRIVER)/Contents/MacOS/HMHAudioSync: Driver/AudioSync.cpp Driver/Info.plist | .build
+	mkdir -p "$(DRIVER)/Contents/MacOS"
+	plutil -lint Driver/Info.plist
+	cp Driver/Info.plist "$(DRIVER)/Contents/"
+	clang++ $(CXXFLAGS) -fvisibility=hidden -bundle $< -framework CoreFoundation -framework CoreAudio -o "$@"
+	codesign --force --sign - "$(DRIVER)"
+
+.build/DriverHost.o: Tests/DriverHost.cpp Tests/DriverHost.h Sources/Render.h | .build
+	clang++ $(CXXFLAGS) -c $< -o $@
+.build/nativetests: Tests/NativeTests.swift Sources/MacVolume.swift Sources/Controller.swift Sources/Mix.swift Sources/Calibration.swift $(AUDIO) .build/DriverHost.o
+	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 -import-objc-header Tests/DriverHost.h $^ -lc++ -o $@
+.PHONY: nativecheck
+nativecheck: driver .build/nativetests
+	.build/nativetests "$(DRIVER)"
+check: nativecheck
+
+.PHONY: driverpkg
+driverpkg: nativecheck Driver/Components.plist
+	mkdir -p .build/driver-root
+	ditto "$(DRIVER)" .build/driver-root/HMHAudioSync.driver
+	pkgbuild --root .build/driver-root --component-plist Driver/Components.plist --install-location /Library/Audio/Plug-Ins/HAL --identifier site.howlader.AudioSync.Driver.pkg --version 1.0 --ownership recommended .build/HMH-AudioSync-Driver.pkg

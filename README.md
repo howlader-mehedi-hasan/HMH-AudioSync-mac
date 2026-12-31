@@ -1,14 +1,22 @@
-# HMH AudioSync 2.5
+# HMH AudioSync 2.6
 
-A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. The optional Mac output uses an existing BlackHole 2ch device.
+A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the target Mac mini M4 with macOS 27.3.1. The interface uses SwiftUI and AppKit. The real-time callbacks use C++20 and a C bridge. The ordinary mixer needs no driver or network. System volume linking requires the separate native output driver. The older aggregate uses BlackHole 2ch.
 
 [বাংলা ব্যবহার নির্দেশিকা](Resources/Guide-BN.html) · [Test report](TEST-REPORT.md)
 
 ## Start and check playback
 
-Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.5.
+Each launch opens a nine-step Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.6.
 
 Standby saves settings. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
+
+## Native master volume
+
+Version 2.6 adds a separate output-only Core Audio AudioServerPlugIn for Apple Silicon, built from Driver/AudioSync.cpp. It exposes one virtual stereo Float32 48 kHz output, a monotonic 512-frame timing period, a master volume control and a mute control. This endpoint is eligible to be selected as the default by the user. It does not select itself, intercept keys, capture input, retain audio or store a loopback stream. AudioSync must be running with sync active for playback. Process taps collect the audio upstream. Only the mixer applies master gain.
+
+The controller follows the native device only while its exact UID is the default. It reads the current system level and mute at attachment, listens for control changes, checks for missed updates, and writes only changed master fields. A physical output, the older aggregate and each room volume remain independent. A switch away detaches the link. The interrupted link also detaches during sleep. **Mac volume linked** means the app can read the controls. It does not guarantee audible playback.
+
+Build with `make driverpkg` to produce `.build/HMH-AudioSync-Driver.pkg` and `.build/HMHAudioSync.driver`. This command installs nothing. The app and driver are locally ad hoc signed. The installer is unsigned and is not notarized. No system service is restarted by the package. See [the Bengali guide](Resources/Guide-BN.html) and [driver verification notes](Driver/README.md). The ordinary app is usable without the driver.
 
 ## Checked group and saved app routes
 
@@ -20,7 +28,7 @@ On the first upgrade, if every saved explicit route is nonempty and contained in
 
 Click the waveform to open the full dropdown mixer. Its tabs, guide, inline calibration and regular window use a single controller. Click outside to dismiss or use **… → Open Mixer Window**. Closing either view leaves audio running.
 
-The **Mac** tab manages a persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The mixer lists this aggregate as information only. BlackHole can be explicitly selected as a virtual destination. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
+The **Mac** tab also manages a legacy persistent public aggregate called HMH AudioSync. It is backed only by an existing idle BlackHole 2ch device. The mixer lists this aggregate as information only. BlackHole can be explicitly selected as a virtual destination. The existing process taps still capture and route each application before the sink. The mixer does not read the loopback input a second time. Other software using the loopback input may receive audio sent to this device.
 
 Select physical speakers and start sync before optionally choosing HMH AudioSync under macOS Sound → Output. **Switch back to the previous physical device before stopping or quitting. Without a running mixer this virtual output can be silent.** No default-device writes occur. Use **Mac → Remove Mac Output…** after switching away and stopping use to remove only the managed aggregate. Adding and removing are explicit actions.
 

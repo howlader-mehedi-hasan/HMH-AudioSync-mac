@@ -5,6 +5,7 @@ import CoreAudio
 // the process taps. Never capture the loopback input or write a default device.
 enum SystemOutput {
     static let uid="site.howlader.AudioSync.SystemOutput"
+    static let nativeUID="site.howlader.AudioSync.NativeOutput"
     static let name="HMH AudioSync"
     enum State: Equatable {
         case missing, available, conflict, offline, ready, selected

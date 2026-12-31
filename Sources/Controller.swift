@@ -35,9 +35,60 @@ extension Engine: Playback {
     private let inventory: () -> [Endpoint]
     private let openPlayback: ([Endpoint], Bool, AppPlan, InputMix) throws -> Playback
     private var parked: Playback?
+    private var masterPort: MasterPort?
+    private var defaultOutputWatch: DefaultOutputWatch?
+    private var receivingMaster=false
+    @Published private(set) var masterLinked=false
+    @Published private(set) var masterIssue=false
+    var nativeAvailable:Bool { devices.contains { $0.uid==SystemOutput.nativeUID } }
+    var nativeSelected:Bool { masterLinked || masterIssue }
+
+    // Notifications deliver interactive changes. Polling also handles a HAL
+    // restart, device replacement and a missed default-device notification.
+    func bindMaster(_ id:AudioObjectID?,make:()->MasterPort?) {
+        if masterPort?.id != id {
+            masterPort?.close()
+            masterPort=nil
+        }
+        if id != nil && masterPort==nil { masterPort=make() }
+        guard let current=masterPort?.read(), current.volume.isFinite, (0...1).contains(current.volume) else {
+            masterPort?.close()
+            masterPort=nil
+            if masterLinked { masterLinked=false }
+            if masterIssue != (id != nil) { masterIssue=id != nil }
+            return
+        }
+        if !masterLinked { masterLinked=true }
+        if masterIssue { masterIssue=false }
+        guard Float(mix.master) != current.volume || mix.muted != current.muted else { return }
+        receivingMaster=true
+        defer { receivingMaster=false }
+        var next=mix
+        next.master=Double(current.volume)
+        next.muted=current.muted
+        mix=next
+    }
+    private func syncMacVolume() {
+        guard observe, !sleeping else { return }
+        let id=MacVolume.current
+        let selected=MacVolume.matches(id)
+        bindMaster(selected ? id:nil) {
+            MacVolume(id) { [weak self] in
+                Task { @MainActor in self?.syncMacVolume() }
+            }
+        }
+    }
     @Published var mix: Mix {
         didSet {
             guard mix != oldValue else { return }
+            if !receivingMaster, let port=masterPort {
+                let v=Float(mix.master)==Float(oldValue.master) ? nil:Float(mix.master)
+                let m=mix.muted==oldValue.muted ? nil:mix.muted
+                if (v != nil || m != nil) && !port.write(volume:v,muted:m) {
+                    masterIssue=true
+                    masterLinked=false
+                }
+            }
             if let data = try? JSONEncoder().encode(mix) {
                 defaults?.set(data,forKey:"AudioSync.mix")
             }
@@ -226,11 +277,16 @@ extension Engine: Playback {
         mix=restored
         refresh()
         guard observe else { return }
+        defaultOutputWatch=DefaultOutputWatch { [weak self] in
+            Task { @MainActor in self?.syncMacVolume() }
+        }
+        syncMacVolume()
         refreshApps()
         var tick = 0
         timer = Timer.scheduledTimer(withTimeInterval:0.4,repeats:true) { [weak self] _ in
             Task { @MainActor in
                 guard let self else { return }
+                self.syncMacVolume()
                 tick = (tick+1)%5
                 if !self.sleeping && (tick == 0 || (tick == 2 && !self.mix.levels.isEmpty)) { self.refreshApps() }
                 if tick == 0 || self.engine?.routeChanged == true { self.refresh() }
@@ -245,11 +301,13 @@ extension Engine: Playback {
     }
     @objc func sleepNow() {
         sleeping=true
+        bindMaster(nil) { nil }
         testSession?.cancel()
         rebuild()
     }
     @objc func wakeUp() {
         sleeping=false
+        syncMacVolume()
         refreshApps()
         refresh()
         if requested && !busy { rebuild() }
@@ -320,6 +378,7 @@ extension Engine: Playback {
     }
     func toggle() {
         if requested { stop(); return }
+        syncMacVolume()
         guard !active.isEmpty || mix.hasRoutes else { return }
         // Remember even an unchanged, explicitly started routing mode.
         if let data=try? JSONEncoder().encode(mix) { defaults?.set(data,forKey:"AudioSync.mix") }
