@@ -6,13 +6,31 @@ import android.media.*;
 import android.os.*;
 import java.net.*;
 import java.util.UUID;
+import android.util.Base64;
+import java.security.*;
+import java.security.spec.*;
 
 /** Only this foreground service owns the audio track and the connection. */
 public final class Playback extends Service {
     private static final String CHANNEL="listen";
     static volatile boolean active,muted;
     static volatile int volume=35,level;
-    static volatile String status="Ready to pair";
+    static volatile String status="",digits="",macName="",failure="";
+    static volatile boolean connected;
+    private KeyPair identity() throws Exception {
+        SharedPreferences store=getSharedPreferences("receiver",MODE_PRIVATE);
+        String priv=store.getString("identity.private",null),pub=store.getString("identity.public",null);
+        if(priv!=null && pub!=null) {
+            KeyFactory factory=KeyFactory.getInstance("EC");
+            return new KeyPair(factory.generatePublic(new X509EncodedKeySpec(Base64.decode(pub,0))),
+                factory.generatePrivate(new PKCS8EncodedKeySpec(Base64.decode(priv,0))));
+        }
+        KeyPair pair=Wire.generate();
+        if(!store.edit().putString("identity.private",Base64.encodeToString(pair.getPrivate().getEncoded(),Base64.NO_WRAP))
+                .putString("identity.public",Base64.encodeToString(pair.getPublic().getEncoded(),Base64.NO_WRAP)).commit())
+            throw new java.io.IOException("Cannot store identity");
+        return pair;
+    }
     private volatile Socket socket;
     private volatile AudioTrack track;
     private volatile boolean stopped,focusHeld;
@@ -58,9 +76,9 @@ public final class Playback extends Service {
             .setOnAudioFocusChangeListener(change->{
                 focusHeld=change==AudioManager.AUDIOFOCUS_GAIN;
                 applyLevel();
-                if(change==AudioManager.AUDIOFOCUS_LOSS) { status="Playback stopped by another app"; stopSelf(); }
+                if(change==AudioManager.AUDIOFOCUS_LOSS) { failure="Playback stopped by another app"; stopSelf(); }
             }).build();
-        active=true; status="Connecting…";
+        failure="";macName=intent.getStringExtra("mac"); digits=""; connected=false; active=true; status="Connecting…";
         worker=new Thread(()->listen(intent,media),"HMH stream");
         worker.start();
         return START_NOT_STICKY;
@@ -77,12 +95,22 @@ public final class Playback extends Service {
                     s.setTcpNoDelay(true);
                     s.setSoTimeout(4200);
                     s.connect(new InetSocketAddress(intent.getStringExtra("host"),47727),3000);
-                    Wire wire=new Wire(s,intent.getStringExtra("code"),UUID.fromString(intent.getStringExtra("uuid")),intent.getStringExtra("name"));
+                    SharedPreferences prefs=getSharedPreferences("receiver",MODE_PRIVATE);
+                    String id=intent.getStringExtra("id");
+                    Wire wire=new Wire(s,identity(),UUID.fromString(intent.getStringExtra("uuid")),intent.getStringExtra("name"),
+                        prefs.getString("mac."+id,id),value->{digits=value;status="Waiting for Mac approval";});
+                    s.setSoTimeout(48000);
                     byte[] pcm=new byte[1920];
                     int written=0;
                     while(!stopped) {
                         boolean playing=wire.read(pcm);
                         if(stopped) return;
+                        if(!valid) {
+                            s.setSoTimeout(4200);
+                            prefs.edit().putString("mac."+id,wire.serverID)
+                                .putString("recentHost",intent.getStringExtra("host")).apply();
+                            digits=""; connected=true;
+                        }
                         authenticated=valid=true;
                         attempt=0;
                         if(!playing) {
@@ -118,7 +146,8 @@ public final class Playback extends Service {
                     }
                 } catch(Exception e) {
                     if(stopped) return;
-                    lastError=authenticated?"Connection lost · Check Mac and code":"Check Mac address, Wi-Fi and code";
+                    digits="";connected=false;
+                    lastError=authenticated?"Connection lost · Tap your Mac again":"Not connected · Check approval on Mac";
                     if(!valid && !authenticated) break;
                     status="Reconnecting…";
                 } finally {
@@ -131,12 +160,12 @@ public final class Playback extends Service {
         } catch(InterruptedException ignored) {
             Thread.currentThread().interrupt();
         } finally {
-            if(!stopped) { status=lastError; stopSelf(); }
+            if(!stopped) { failure=lastError; stopSelf(); }
         }
     }
     @Override public void onDestroy() {
         stopped=true;
-        active=false;
+        active=false; connected=false; digits="";
         instance=null;
         if(focus!=null) manager.abandonAudioFocusRequest(focus);
         focusHeld=false;

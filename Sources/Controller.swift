@@ -361,13 +361,16 @@ struct MonitorService {
         return signals.raw[i+1]
     }
     var checkedOutputs:[Endpoint] { connected.filter { mix.defaultIDs.contains($0.uid) } }
-    @Published var revealCode=false
+    @Published private(set) var pairRequests:[PairRequest]=[]
+    @Published private(set) var trustedPhones:[TrustedPhone]=[]
     @Published private(set) var phoneServer:PhoneServer?
     @Published private(set) var phoneState=""
     @Published private(set) var phones:[Endpoint]=[]
     func sharePhones(_ enable:Bool) {
         phoneServer?.stop()
         phoneServer=nil
+        pairRequests=[]
+        trustedPhones=[]
         phoneState=""
         phones=[]
         refresh()
@@ -376,12 +379,13 @@ struct MonitorService {
             let server=try PhoneServer()
             phoneServer=server
             phoneState="Starting…"
-            server.start { [weak self,weak server] status,list in
+            server.start { [weak self,weak server] status,list,requests,trusted in
                 Task { @MainActor in
                     guard let self, let server, self.phoneServer === server else { return }
                     self.phoneState=status
-                    self.phones=list
-                    self.refresh()
+                    self.pairRequests=requests
+                    self.trustedPhones=trusted
+                    if self.phones != list { self.phones=list; self.refresh() }
                 }
             }
         } catch { phoneState=error.localizedDescription }

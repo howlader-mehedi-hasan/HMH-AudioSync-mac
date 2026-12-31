@@ -82,3 +82,9 @@ phonecheck: .build/phonetests
 	.build/phonetests
 .build/phonetests: Tests/PhoneTests.swift Sources/Mix.swift $(AUDIO)
 	$(SWIFT) $^ -lc++ -o $@
+
+.PHONY: discoverycheck
+discoverycheck: .build/discoverytests
+	.build/discoverytests
+.build/discoverytests: Tests/DiscoveryTests.swift Sources/Devices.swift Sources/SystemOutput.swift Sources/PhoneServer.swift | .build
+	swiftc -module-cache-path .build/modules -target arm64-apple-macosx14.2 $^ -o $@

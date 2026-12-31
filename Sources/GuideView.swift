@@ -18,8 +18,8 @@ private struct Lesson {
         ],tab:"Outputs"),
         Lesson(title:"ফোনকে স্পিকার করুন",icon:"iphone",lines:[
             "Mac → Android · HMH Audio Receive চালু করুন। Local Network অনুমতি চাইলে দিন। একই ব্যক্তিগত Wi-Fi-তে ফোনে HMH Audio Receive খুলুন।",
-            "Find Mac চাপুন বা Mac-এ দেখানো IP লিখুন। নাম ও গোপন কোড দিয়ে Connect চাপুন। প্রতিটি ফোনে একই ধাপ করুন। কোড অন্য কাউকে দেবেন না।",
-            "Outputs-এ ফোনে টিক দিয়ে Start Sync চাপুন। Apps থেকেও আলাদা ফোন বাছা যায়। বন্ধ করতে ফোনে Disconnect করুন। সার্ভার বন্ধ বা Mac স্লিপ হলে পরেরবার নতুন কোড লাগবে।"
+            "Nearby Macs থেকে Mac-এর নাম চাপুন। প্রথমবার দুই স্ক্রিনে একই সংখ্যা দেখলে Mac ট্যাবে Allow চাপুন। কিছু টাইপ করতে হবে না। অচেনা অনুরোধে Decline দিন।",
+            "Outputs-এ ফোনে টিক দিয়ে Start Sync চাপুন। Apps থেকেও আলাদা ফোন বাছা যায়। বন্ধ করতে ফোনে Disconnect করুন। অনুমতি সরাতে Mac → Forget চাপুন।"
         ],tab:"Mac"),
         Lesson(title:"ইনপুটের শব্দ সরাসরি শুনুন",icon:"mic",lines:[
             "আগে Master কমিয়ে হেডফোন ব্যবহার করুন। Outputs-এ টিক দেওয়া সব ফোন ও স্পিকারে মাইকের শব্দ যাবে। মাইক স্পিকারের কাছে রাখলে তীব্র শিস উঠতে পারে।",

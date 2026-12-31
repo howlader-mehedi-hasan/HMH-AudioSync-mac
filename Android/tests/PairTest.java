@@ -5,6 +5,8 @@ import java.util.*;
 public final class PairTest {
     static int port;
     static String code;
+    static final Map<UUID,java.security.KeyPair> keys=new HashMap<>();
+    static final UUID reject=UUID.randomUUID();
     static final UUID first=UUID.randomUUID(),second=UUID.randomUUID();
     static class Client implements AutoCloseable {
         Socket socket;
@@ -13,7 +15,9 @@ public final class PairTest {
         Client(UUID id,String pass) throws Exception {
             socket=new Socket("127.0.0.1",port);
             socket.setSoTimeout(3500);
-            wire=new Wire(socket,pass,id,id.equals(first)?"Left":"Right");
+            if(!keys.containsKey(id))keys.put(id,Wire.generate());
+            wire=new Wire(socket,keys.get(id),id,id.equals(reject)?"Reject":id.equals(first)?"Left":"Right",pass,
+                digits->System.out.println("Verify "+digits));
         }
         int read() throws Exception {
             if(!wire.read(samples)) return -1;
@@ -29,8 +33,8 @@ public final class PairTest {
     public static void main(String[] args) throws Exception {
         BufferedReader in=new BufferedReader(new InputStreamReader(System.in));
         port=Integer.parseInt(in.readLine()); code=in.readLine();
-        try(Client bad=new Client(first,"wrong")) {
-            try { bad.read(); throw new AssertionError("Invalid code"); } catch(EOFException | SocketException ok) { }
+        try(Client bad=new Client(reject,code)) {
+            try { bad.read(); throw new AssertionError("Rejected device"); } catch(EOFException | SocketException ok) { }
         }
         try(Client a=new Client(first,code)) {
             if(a.read()!=-1) throw new AssertionError("Should be idle");
@@ -51,7 +55,13 @@ public final class PairTest {
                 for(int j=0;j<50;j++) peak=Math.max(peak,b.read());
                 if(peak<2200) throw new AssertionError("Reconnect");
             }
-            System.out.println("PASS: wrong code rejected, idle heartbeat, Android disconnect and rejoin by stable ID");
+            Thread.sleep(300);
+            try(Client forgotten=new Client(first,code)) {
+                try { forgotten.read(); throw new AssertionError("Remembered forgotten phone"); }
+                catch(EOFException | SocketException ok) { }
+            }
+            System.out.println("PASS: Forget requires fresh approval before playback");
+            System.out.println("PASS: first-time denial, idle heartbeat, Android disconnect and rejoin by stable ID");
         }
     }
 }

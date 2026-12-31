@@ -6,21 +6,32 @@ struct PhonesControl: View {
     var body:some View {
         VStack(alignment:.leading,spacing:6) {
             Toggle("Android · HMH Audio Receive",isOn:Binding(get:{app.phoneServer != nil},set:{
-                app.revealCode=$0
                 app.sharePhones($0)
             })).toggleStyle(.checkbox).font(.headline)
             if let server=app.phoneServer {
                 Text(app.phoneState).textSelection(.enabled)
-                HStack {
-                    Button(app.revealCode ? "Hide code":"Show code") { app.revealCode.toggle() }
-                    Text("Connected · "+String(app.phones.count)).foregroundStyle(.secondary)
+                ForEach(app.pairRequests) { request in
+                    VStack(alignment:.leading,spacing:5) {
+                        Label(request.name,systemImage:"iphone").lineLimit(1)
+                        Text(request.digits).font(.system(.title2,design:.monospaced).bold())
+                        Text("ফোনে একই সংখ্যা দেখলেই Allow চাপুন।")
+                        HStack {
+                            Button("Decline") {server.respond(request.id,allow:false)}
+                            Button("Allow") {server.respond(request.id,allow:true)}.buttonStyle(.borderedProminent)
+                        }
+                    }.padding(9).background(.orange.opacity(0.14),in:RoundedRectangle(cornerRadius:10))
                 }
-                if app.revealCode { Text(server.displayCode).font(.system(.callout,design:.monospaced).bold()).textSelection(.enabled) }
-                ForEach(app.phones) { phone in
-                    Label(app.title(phone.uid),systemImage:"iphone").lineLimit(1)
+                Text("Connected · "+String(app.phones.count)).font(.headline)
+                ForEach(app.trustedPhones) { phone in
+                    HStack {
+                        Image(systemName:app.phones.contains(where:{$0.uid==phone.uid}) ? "checkmark.circle.fill":"iphone")
+                        Text(phone.name).lineLimit(1)
+                        Spacer()
+                        Button("Forget") { server.forget(phone) }.controlSize(.small)
+                    }
                 }
-                Text("একই Wi-Fi-তে ফোনে Find Mac চাপুন। কোড লিখে Connect করুন। তারপর Outputs-এ ফোনে টিক দিয়ে Start Sync চাপুন।")
-                Text("কোড গোপন রাখুন। সার্ভার বন্ধ করলে কোড বদলাবে। টিক দেওয়া ফোনে Input Monitor-এর শব্দও যাবে।").foregroundStyle(.orange)
+                Text("একই Wi-Fi-তে ফোনে Audio Receive খুলে এই Mac-এর নাম চাপুন। প্রথমবার এখানে অনুমোদন দিন। Outputs থেকে ফোন বেছে Start Sync চাপুন।")
+                Text("Input Monitor চালালে টিক দেওয়া ফোনেও মাইকের শব্দ যাবে।").foregroundStyle(.orange)
                 Button("Go to Outputs") { app.tab="Outputs" }
             } else {
                 if !app.phoneState.isEmpty { Text(app.phoneState).foregroundStyle(.orange) }

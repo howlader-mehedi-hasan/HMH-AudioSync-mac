@@ -18,7 +18,7 @@ mkdir -p .build
 work=$(mktemp -d "$PWD/.build/package.XXXXXX")
 cp "Android/releases/v$mobile/$apk" Resources/Guide-BN.html TEST-REPORT.md "$work/"
 (cd "$dir" && zip -q -X -r "$work/HMH-AudioSync-Mac.zip" "$app" -x '*/.DS_Store')
-mobilefiles=(Android/AndroidManifest.xml Android/src Android/res Android/tests Android/.gitignore Android/build.sh Android/README.md)
+mobilefiles=(Android/AndroidManifest.xml Android/src Android/res Android/tests Android/.gitignore Android/build.sh Android/README.md Android/UPGRADE-PLAN-BN.md)
 zip -q -X -r "$work/HMH-Audio-Receive-Source-$mobile.zip" "${mobilefiles[@]}" -x '*/.DS_Store'
 zip -q -X -r "$work/HMH-AudioSync-Source.zip" Sources Tests Tools Resources Driver README.md Makefile TEST-REPORT.md ROADMAP-BN.md RELEASES-BN.md .gitignore "${mobilefiles[@]}" -x '*/.DS_Store'
 for file in "$work"/*.zip; do

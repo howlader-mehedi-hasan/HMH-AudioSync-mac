@@ -555,6 +555,11 @@ struct MixerView: View {
             let wide = !compact && bounds.size.width >= 940
             VStack(spacing:compact ? 6:(wide ? 24:12)) {
                 if compact { trayHeader } else { header }
+                if !app.pairRequests.isEmpty && app.tab != "Mac" && !app.wizard {
+                    Button { app.tab="Mac" } label: {
+                        Label("Review Android request · "+String(app.pairRequests.count),systemImage:"iphone")
+                    }.tint(.orange).controlSize(.small)
+                }
                 if app.monitorEnabled && app.tab != "Outputs" {
                     Button { app.stopMonitor() } label: {
                         Label("Input Monitor · Off",systemImage:"mic.slash.fill")
