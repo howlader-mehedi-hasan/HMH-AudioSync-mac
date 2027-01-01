@@ -51,9 +51,9 @@ struct LoginControl: View {
             if app.loginStatus == .requiresApproval {
                 Text("অনুরোধ করা হয়েছে। Login Items থেকে HMH AudioSync অনুমোদন করুন।").foregroundStyle(.orange)
             } else if app.loginStatus == .enabled {
-                Text("লগইনে মিক্সার খুলবে। অডিও চালাতে Start Sync চাপুন।").foregroundStyle(.secondary)
+                Text("লগইনে অ্যাপ খুলবে। প্রতিবার অ্যাপ চালু হলে সেভ করা আউটপুটে সিঙ্ক নিজে থেকেই শুরু হবে।").foregroundStyle(.secondary)
             } else {
-                Text("Mac-এ লগইন করলে স্বয়ংক্রিয়ভাবে খুলবে না।").foregroundStyle(.secondary)
+                Text("লগইনে অ্যাপ খুলবে না। নিজে অ্যাপ খুললে Start Sync চাপুন।").foregroundStyle(.secondary)
             }
             Button("Open Login Items…") { app.openLoginSettings() }.buttonStyle(.link)
         }.font(.callout).onAppear { app.refreshLogin() }

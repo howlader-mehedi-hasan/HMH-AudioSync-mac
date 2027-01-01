@@ -1,15 +1,15 @@
-# HMH AudioSync 2.9
+# HMH AudioSync 2.9.2
 
 Play Mac audio on multiple speakers and Android phones. Adjust volume and delay per output, or route individual apps to different destinations.
 
-**[Latest release · v2.9.1](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest)** · [All versions](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases) · [বাংলা গাইড ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/Guide-BN.html) · [Checksums](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/SHA256SUMS)
+**[Latest release · v2.9.2](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest)** · [All versions](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases) · [বাংলা গাইড ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/Guide-BN.html) · [Checksums](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/SHA256SUMS)
 
 | Download | Use |
 | --- | --- |
-| [HMH AudioSync 2.9 for Mac](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Mac.zip) | Unzip on Apple Silicon, macOS 14.2 or later. Open the mixer, select outputs and click **Start Sync**. |
-| [HMH Audio Receive 1.1.1 for Android](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-Audio-Receive-1.1.1.apk) | Install on Android 8 or later. Update over 1.1.0 to fix silent playback. |
-| [Optional Mac driver 1.0](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Driver.pkg) | Links the Mac volume keys and mute to Master. Skip if already installed. |
-| [Complete source ZIP](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Source.zip) | Mac, Android, driver, tests and build tools for this release. |
+| [HMH AudioSync 2.9.2 for Mac](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/HMH-AudioSync-Mac.zip) | Unzip on Apple Silicon, macOS 14.2 or later. Choose outputs and press **Start Sync**. Enable **Mac → Open at Login** for automatic sync on subsequent launches. |
+| [HMH Audio Receive 1.1.1 for Android](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/HMH-Audio-Receive-1.1.1.apk) | Install on Android 8 or later. Update over 1.1.0 to fix silent playback. |
+| [Optional Mac driver 1.0](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/HMH-AudioSync-Driver.pkg) | Links the Mac volume keys and mute to Master. Skip if already installed. |
+| [Complete source ZIP](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.2/HMH-AudioSync-Source.zip) | Mac, Android, driver, tests and build tools for this release. |
 
 **Installation notice** — Local builds. The Mac app and driver use ad hoc signatures. The driver installer is unsigned. Neither is Apple-notarized. macOS may block them. Keep security protections enabled. Before stopping sync or quitting, switch Sound back to a physical output if the HMH driver is selected.
 
@@ -23,7 +23,7 @@ A local Apple Silicon menu bar mixer for macOS 14.2 or newer. Tested on the targ
 
 ## Start and check playback
 
-Each launch opens a Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.9.
+Each launch opens a Bengali tutorial. Choose **মিক্সার খুলুন** to go directly to the mixer and **বাংলা গাইড** to resume. Closing the window keeps the process alive. To switch versions, pause playback, stop sync, quit the previous copy from the ellipsis menu and open version 2.9.2.
 
 Standby saves settings. Input Monitor can run separately. Start Sync opens capture. **Live** displays the input before app gains, the strongest routed mix after app levels, and per-device buffer peaks after gain and processing. Only independently tapped apps have their own input meters. Assignment labels reflect configured routes. Frames alone do not establish audible playback or permanent permission. Re-Sync now also attempts a fresh capture handoff. Adjusting EQ, boost or balance activates the edited sound setting. Global bypass and independent device overrides still take precedence.
 
@@ -44,7 +44,7 @@ See the [roadmap](ROADMAP-BN.md) and [local packaging and GitHub release guide](
 - **Private** pins an app to an explicitly chosen stereo Bluetooth, USB or wired endpoint. Verify the selected device is really a headset. Locks take precedence even in All apps mode. This protection depends on an active capture session and is lost if capture stops.
 - **Auto Duck** uses post-app-gain audio from Priority sources on each destination to reduce Lower music sources on that destination by about 12 dB. The envelope has an 18 ms attack, 250 ms hold and 420 ms release. It detects audio activity, including notifications.
 - Star an app and use **Scenes → Save & manage scenes…** to assign global ⌃⌥⌘1 through ⌃⌥⌘9 to favorite mutes or scene changes. Keys are opt-in. No keyboard event monitor is used.
-- **Live → Sync check** shows the last two applied measurements and completed verification gaps. **Mac → Open at Login** registers the main app only after an explicit toggle. If macOS requires approval, use **Open Login Items…**. Login starts in standby.
+- **Live → Sync check** shows the last two applied measurements and completed verification gaps. **Mac → Open at Login** registers the main app only after an explicit toggle. If macOS requires approval, use **Open Login Items…**. With approval, each fresh launch (including a manual launch) starts sync using saved outputs and app routes. A saved Bluetooth group can connect later. Stop Sync cancels the wait. With login disabled or approval pending, press Start Sync manually. Changing the login option does not start playback in an already open app. Input Monitor and the Android server remain opt-in.
 - Store scenes, favorite names, shortcut assignments and measurements in the local AudioSync.library preferences entry. The existing AudioSync.mix entry stays compatible through optional fields.
 
 ## Native master volume
@@ -59,7 +59,7 @@ Build with `make driverpkg` to produce `.build/HMH-AudioSync-Driver.pkg` and `.b
 
 **Start Sync** plays the checked group. **Start App Mix** indicates app-specific routing. The master panel identifies overrides and offers **Use all checked outputs**. That action suspends per-app destination restrictions except for explicitly locked Private outputs. Gain and mute stay in place. **App routes** restores saved destinations. Mode changes reuse the tap layout when the client list is identical. Live reports unmuted, checked devices with no signal when another output has audio.
 
-On the first upgrade, if every saved explicit route is nonempty and contained in the currently checked, connected group, and a route excludes some of those outputs, the mixer opens in All apps mode. Explicitly silent, disconnected or outside-group routes prevent this migration. No audio starts on launch. Starting sync or editing settings saves the mode so later explicit changes are respected.
+On the first upgrade, if every saved explicit route is nonempty and contained in the currently checked, connected group, and a route excludes some of those outputs, the mixer opens in All apps mode. Explicitly silent, disconnected or outside-group routes prevent this migration. Without approved Open at Login, launches start in standby. Starting sync or editing settings saves the mode so later explicit changes are respected.
 
 ## Menu bar and Mac output
 
@@ -98,7 +98,7 @@ make app
 open "dist/HMH AudioSync.app"
 ```
 
-This signs a local build ad hoc. Rebuilding or moving the bundle may require granting the macOS audio permissions again. There is no Developer ID or notarization for distribution. Reopen the mixer by clicking the waveform in the menu bar. Use the ellipsis menu to quit. The app launches in standby, preserving the previous speaker selection.
+This signs a local build ad hoc. Rebuilding or moving the bundle may require granting the macOS audio permissions again. There is no Developer ID or notarization for distribution. Reopen the mixer by clicking the waveform in the menu bar. Use the ellipsis menu to quit. The app preserves the previous speaker selection across launches.
 
 ## Diagnostics
 

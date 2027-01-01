@@ -189,11 +189,16 @@ struct MonitorService {
     @Published var undoScene: Mix?
     @Published private(set) var loginStatus=SMAppService.Status.notRegistered
     @Published private(set) var loginError: String?
+    private var waitingForLoginOutput=false
     var loginRequested: Bool { loginStatus == .enabled || loginStatus == .requiresApproval }
     func refreshLogin() {
         guard let login else { return }
         let status=login.status()
         if status != loginStatus { loginStatus=status; loginError=nil }
+        if waitingForLoginOutput && status != .enabled {
+            waitingForLoginOutput=false
+            requested=false
+        }
     }
     func setLogin(_ enable: Bool) {
         guard let login else { return }
@@ -505,7 +510,21 @@ struct MonitorService {
         }
         refreshLogin()
         refresh()
-        guard observe else { return }
+        if observe { startObserving() }
+        // Only a fresh launch can request auto-sync. Polls, approval changes and
+        // reopening the window must never undo a user's Stop Sync.
+        if loginStatus == .enabled {
+            if !active.isEmpty || mix.hasRoutes {
+                startSync()
+            } else if !mix.defaultIDs.isEmpty {
+                // Login may precede Bluetooth discovery. Wait without capturing
+                // system sound or choosing an unrelated device.
+                waitingForLoginOutput=true
+                requested=true
+            }
+        }
+    }
+    private func startObserving() {
         defaultOutputWatch=DefaultOutputWatch { [weak self] in
             Task { @MainActor in self?.syncMacVolume() }
         }
@@ -612,6 +631,9 @@ struct MonitorService {
     }
     func toggle() {
         if requested { stop(); return }
+        startSync()
+    }
+    private func startSync() {
         syncMacVolume()
         guard !active.isEmpty || mix.hasRoutes else { return }
         // Remember even an unchanged, explicitly started routing mode.
@@ -624,6 +646,7 @@ struct MonitorService {
     }
     func stop() {
         stopMonitor()
+        waitingForLoginOutput=false
         requested=false
         notice=nil
         rebuild()
@@ -650,6 +673,13 @@ struct MonitorService {
         sending=[]
         let list = active
         guard requested && !sleeping else { current?.close(); return }
+        if waitingForLoginOutput {
+            refreshLogin()
+            guard requested, !list.isEmpty else { return }
+            waitingForLoginOutput=false
+            syncMacVolume()
+            refreshApps()
+        }
         if list.isEmpty && (current != nil || !holdOnLoss) {
             // Releasing the muted tap on unplug could expose playback on Mac speakers.
             if let current, holdOnLoss {

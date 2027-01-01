@@ -2,7 +2,11 @@
 
 [সর্বশেষ ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest) · [পুরোনো সব সংস্করণ](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases)
 
-বর্তমান জোড়া **Mac 2.9 + Android 1.1.1**। রিলিজ প্যাকেজের ট্যাগ [v2.9.1](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/tag/v2.9.1)। আগের `v2.9-android-1.1.1` সোর্স ট্যাগটিও একই কমিটে আছে। মূল `v2.9` ট্যাগে Android 1.1.0 আছে। ফোনে শব্দ না এলে 1.1.1 দিয়ে আপডেট করুন। [পরীক্ষার ফল](Android/PLAYBACK-FIX-BN.md)
+**[v2.9.2](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/tag/v2.9.2) · Mac 2.9.2 + Android 1.1.1 + ঐচ্ছিক ড্রাইভার 1.0**
+
+Mac → Open at Login চালু ও অনুমোদিত থাকলে পরেরবার অ্যাপ চালু হলে সেভ করা আউটপুটে সিঙ্ক শুরু হবে। টিক বন্ধ থাকলে Start Sync চাপুন। আগের Android অ্যাপ ও ড্রাইভার পুনরায় ইনস্টল করতে হবে না। [পরীক্ষার রিপোর্ট](TEST-REPORT.md)
+
+আগের Mac 2.9 + Android 1.1.1 প্যাকেজের ট্যাগ [v2.9.1](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/tag/v2.9.1)। আগের `v2.9-android-1.1.1` সোর্স ট্যাগটিও একই কমিটে আছে। মূল `v2.9` ট্যাগে Android 1.1.0 আছে। ফোনে শব্দ না এলে 1.1.1 দিয়ে আপডেট করুন। [পরীক্ষার ফল](Android/PLAYBACK-FIX-BN.md)
 
 ## আগের সোর্স কীভাবে রাখা হয়েছে
 

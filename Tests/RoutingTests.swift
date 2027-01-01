@@ -449,8 +449,102 @@ private final class Sink: Playback, MonitorPlayback {
         loginApp.setLogin(true)
         precondition(loginApp.loginError != nil && !loginApp.loginRequested)
         print("PASS: simulated Login Items approval, external change, unregistration and rejection")
+        try await testLoginSync(bt,hdmi)
         print("PASS: routing grid, private lock, scenes, solo, duck roles, favorites, shortcuts and sync history")
         print("PASS: explicit unity routing, unplug/rejoin, no fallback, offline wake, app PID replacement and live switch")
         print("PASS: simulated unplug, same-UID speaker switch, saved-only rejoin, sleep/wake, held audio and stop")
+    }
+
+    @MainActor private static func testLoginSync(_ bt:Endpoint,_ display:Endpoint) async throws {
+        let suite="AudioSync.test.login."+UUID().uuidString
+        let defaults=UserDefaults(suiteName:suite)!
+        defer { defaults.removePersistentDomain(forName:suite) }
+        var status=SMAppService.Status.enabled
+        let login=LoginService(status:{status},request:{ status=$0 ? .enabled:.notRegistered })
+        var devices=[display,bt]
+        let sink=Sink()
+        func launch() -> Controller {
+            Controller(defaults:defaults,inventory:{devices},observe:false,login:login) { list,separate,_,_ in
+                try sink.connect(list,separate:separate)
+                return sink
+            }
+        }
+        func check(_ app:Controller,_ expected:[Endpoint]) async throws {
+            for _ in 0..<300 where app.busy { try await Task.sleep(nanoseconds:10_000_000) }
+            precondition(app.requested && app.status=="Sync active" && app.error==nil)
+            precondition(sink.speakers==expected && !app.monitorEnabled && app.phoneServer==nil)
+        }
+        let first=launch()
+        precondition(!first.requested && !first.busy)
+        var saved=first.mix
+        saved.rooms[1].selected=true
+        saved.master=0.5
+        saved.rooms[1].volume=0.6
+        defaults.set(try JSONEncoder().encode(saved),forKey:"AudioSync.mix")
+        for state in [SMAppService.Status.notRegistered,.notFound,.requiresApproval] {
+            status=state
+            let standby=launch()
+            precondition(!standby.requested && !standby.busy && standby.status=="Standby")
+            status = .enabled
+            standby.refreshLogin()
+            precondition(!standby.requested)
+        }
+        status = .notRegistered
+        let manual=launch()
+        manual.toggle()
+        try await check(manual,[bt])
+        manual.stop()
+        manual.setLogin(true)
+        precondition(!manual.requested)
+        print("PASS: disabled, unapproved or unconfigured login stays idle; manual start still works")
+
+        let auto=launch()
+        try await check(auto,[bt])
+        precondition(sink.settings[bt.uid]?.0==0.3)
+        auto.toggle()
+        auto.refreshLogin()
+        auto.refresh()
+        auto.sleepNow()
+        auto.wakeUp()
+        precondition(!auto.requested && !auto.busy && sink.closed)
+        print("PASS: approved login restores chosen output and gain once; Stop survives polling and wake")
+
+        devices=[display]
+        let late=launch()
+        precondition(late.requested && !late.busy && late.status=="Waiting for outputs")
+        late.sleepNow()
+        late.wakeUp()
+        precondition(!late.busy && sink.closed)
+        devices.append(bt)
+        late.refresh()
+        try await check(late,[bt])
+        late.stop()
+        devices=[display]
+        for cancelViaLogin in [true,false] {
+            status = .enabled
+            let waiting=launch()
+            precondition(waiting.requested && !waiting.busy)
+            if cancelViaLogin { waiting.setLogin(false) } else { waiting.stop() }
+            devices.append(bt)
+            waiting.refresh()
+            precondition(!waiting.requested && !waiting.busy && sink.closed)
+            devices=[display]
+        }
+        print("PASS: delayed Bluetooth, no fallback, cancel by disabling login or pressing Stop")
+
+        saved.rooms[1].selected=false
+        saved.setApp("player",AppLevel(outputs:[display.uid]))
+        defaults.set(try JSONEncoder().encode(saved),forKey:"AudioSync.mix")
+        let routed=launch()
+        try await check(routed,[display])
+        routed.stop()
+        let denied=Controller(defaults:defaults,inventory:{ devices },observe:false,login:login) { _,_,_,_ in
+            throw AudioFailure("Capture denied")
+        }
+        for _ in 0..<300 where denied.busy { try await Task.sleep(nanoseconds:10_000_000) }
+        denied.refreshLogin()
+        denied.refresh()
+        precondition(!denied.requested && !denied.busy && denied.error != nil)
+        print("PASS: app-only routes auto-start; capture failure returns to standby without a retry loop")
     }
 }
