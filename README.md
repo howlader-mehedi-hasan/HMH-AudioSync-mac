@@ -2,14 +2,14 @@
 
 Play Mac audio on multiple speakers and Android phones. Adjust volume and delay per output, or route individual apps to different destinations.
 
-**[Latest release](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest)** · [All versions](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases) · [বাংলা গাইড ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/Guide-BN.html) · [Checksums](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/SHA256SUMS)
+**[Latest release · v2.9.1](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest)** · [All versions](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases) · [বাংলা গাইড ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/Guide-BN.html) · [Checksums](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/SHA256SUMS)
 
 | Download | Use |
 | --- | --- |
-| [HMH AudioSync 2.9 for Mac](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/HMH-AudioSync-Mac.zip) | Unzip on Apple Silicon, macOS 14.2 or later. Open the mixer, select outputs and click **Start Sync**. |
-| [HMH Audio Receive 1.1.1 for Android](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/HMH-Audio-Receive-1.1.1.apk) | Install on Android 8 or later. Update over 1.1.0 to fix silent playback. |
-| [Optional Mac driver 1.0](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/HMH-AudioSync-Driver.pkg) | Links the Mac volume keys and mute to Master. Skip if already installed. |
-| [Complete source ZIP](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9-android-1.1.1/HMH-AudioSync-Source.zip) | Mac, Android, driver, tests and build tools for this release. |
+| [HMH AudioSync 2.9 for Mac](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Mac.zip) | Unzip on Apple Silicon, macOS 14.2 or later. Open the mixer, select outputs and click **Start Sync**. |
+| [HMH Audio Receive 1.1.1 for Android](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-Audio-Receive-1.1.1.apk) | Install on Android 8 or later. Update over 1.1.0 to fix silent playback. |
+| [Optional Mac driver 1.0](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Driver.pkg) | Links the Mac volume keys and mute to Master. Skip if already installed. |
+| [Complete source ZIP](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/download/v2.9.1/HMH-AudioSync-Source.zip) | Mac, Android, driver, tests and build tools for this release. |
 
 **Installation notice** — Local builds. The Mac app and driver use ad hoc signatures. The driver installer is unsigned. Neither is Apple-notarized. macOS may block them. Keep security protections enabled. Before stopping sync or quitting, switch Sound back to a physical output if the HMH driver is selected.
 

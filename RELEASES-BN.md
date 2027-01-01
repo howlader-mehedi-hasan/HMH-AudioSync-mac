@@ -2,7 +2,7 @@
 
 [সর্বশেষ ডাউনলোড](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/latest) · [পুরোনো সব সংস্করণ](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases)
 
-বর্তমান জোড়া **Mac 2.9 + Android 1.1.1**। ট্যাগ `v2.9-android-1.1.1`। মূল `v2.9` ট্যাগে Android 1.1.0 আছে। ফোনে শব্দ না এলে 1.1.1 দিয়ে আপডেট করুন। [পরীক্ষার ফল](Android/PLAYBACK-FIX-BN.md)
+বর্তমান জোড়া **Mac 2.9 + Android 1.1.1**। রিলিজ প্যাকেজের ট্যাগ [v2.9.1](https://github.com/howlader-mehedi-hasan/HMH-AudioSync-mac/releases/tag/v2.9.1)। আগের `v2.9-android-1.1.1` সোর্স ট্যাগটিও একই কমিটে আছে। মূল `v2.9` ট্যাগে Android 1.1.0 আছে। ফোনে শব্দ না এলে 1.1.1 দিয়ে আপডেট করুন। [পরীক্ষার ফল](Android/PLAYBACK-FIX-BN.md)
 
 ## আগের সোর্স কীভাবে রাখা হয়েছে
 
